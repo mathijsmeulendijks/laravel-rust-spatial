@@ -15,16 +15,12 @@
 //!     ]);
 //! ```
 
-use std::borrow::Cow;
-
-use laravel::Result;
-use laravel::db::{self, ColumnType, Condition, Driver, EncodedColumn, Expr, IntoExpr, RawColumn, SqlSafeStr};
+use laravel::db::{self, Condition, Expr, SqlSafeStr};
 
 use crate::PostgisError;
-use crate::array::write_hex;
 use crate::codec::wkb::Reader;
-use crate::column::require_postgres;
-use crate::st::functions;
+use crate::column::{column, hex};
+use crate::st::{Argument, functions};
 
 /// The number that each cell of a band holds.
 #[derive(Clone, Debug, PartialEq)]
@@ -411,28 +407,16 @@ impl Raster {
     }
 }
 
-/// Stores the raster in a `raster` column. Select it with [`as_wkb`], which returns `bytea`.
-#[db::column_type]
-impl ColumnType for Raster {
-    fn sql_type(driver: Driver) -> Result<Cow<'static, str>> {
-        require_postgres(driver)?;
-        Ok("raster".into())
+// A `raster` column can be written as it is, but has to be selected with `as_wkb`, which returns `bytea`.
+column!(
+    Raster,
+    value => "{value}::raster",
+    |raster| hex(&raster.to_wkb()),
+    |column| match column.type_name {
+        "bytea" => Ok(Self::from_wkb(column.bytes)?),
+        other => Err(PostgisError::UnexpectedColumn(other.to_owned()).into()),
     }
-
-    fn encode(&self, driver: Driver) -> Result<EncodedColumn> {
-        require_postgres(driver)?;
-        let mut text = String::new();
-        write_hex(&mut text, &self.to_wkb());
-        Ok(EncodedColumn::Text(text))
-    }
-
-    fn decode(column: RawColumn<'_>) -> Result<Self> {
-        match column.type_name() {
-            "bytea" => Ok(Self::from_wkb(column.bytes())?),
-            other => Err(PostgisError::UnexpectedColumn(other.to_owned()).into()),
-        }
-    }
-}
+);
 
 /// The first band calculated anew with an expression such as `[rast] * 2`. It keeps its type, so a
 /// value that doesn't fit in it becomes the closest one that does.
@@ -442,8 +426,8 @@ impl ColumnType for Raster {
 ///
 /// SQL: `st_mapalgebra({raster}, null::text, {expression}::text)`
 #[must_use]
-pub fn map_algebra(raster: impl IntoExpr, expression: impl SqlSafeStr) -> Expr {
-    let raster = raster.into_expr();
+pub fn map_algebra(raster: impl Argument, expression: impl SqlSafeStr) -> Expr {
+    let raster = raster.into_argument();
     let expression = expression.into_sql_str().as_str().to_owned();
     db::raw!("st_mapalgebra({raster}, null::text, {expression}::text)").into()
 }

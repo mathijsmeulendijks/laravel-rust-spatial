@@ -1,10 +1,6 @@
-use std::borrow::Cow;
 use std::ops::Deref;
 
-use laravel::Result;
-use laravel::db::{self, ColumnType, Driver, EncodedColumn, RawColumn};
-
-use crate::column::{read, require_postgres, typed_name};
+use crate::column::{column, hex, read};
 use crate::{Geometry, GeometryType};
 
 /// The SRID that PostGIS gives a geography without one.
@@ -57,25 +53,9 @@ impl<T: GeometryType> From<T> for Geography<T> {
     }
 }
 
-/// Stores the geometry in a `geography` column.
-#[db::column_type]
-impl<T: GeometryType> ColumnType for Geography<T> {
-    fn sql_type(driver: Driver) -> Result<Cow<'static, str>> {
-        require_postgres(driver)?;
-        Ok(typed_name::<T>("geography"))
-    }
-
-    fn encode(&self, driver: Driver) -> Result<EncodedColumn> {
-        require_postgres(driver)?;
-        Ok(EncodedColumn::Binary(self.0.to_ewkb()))
-    }
-
-    fn decode(column: RawColumn<'_>) -> Result<Self> {
-        read(&column).map(Self::new)
-    }
-
-    fn bind_sql(driver: Driver, parameter: &str) -> Result<String> {
-        require_postgres(driver)?;
-        Ok(format!("{parameter}::geography"))
-    }
-}
+column!(
+    @[T: GeometryType] Geography<T>,
+    value => "{value}::geography",
+    |geography| hex(&geography.0.to_ewkb()),
+    |column| read(column).map(Self::new)
+);

@@ -50,9 +50,6 @@ pub enum PostgisError {
     /// The column holds something else.
     #[error("a `{0}` column doesn't hold this type")]
     UnexpectedColumn(String),
-    /// The database isn't PostgreSQL.
-    #[error("PostGIS types need PostgreSQL, not {0}")]
-    UnsupportedDatabase(laravel::db::Driver),
 }
 
 /// For the conversions that can't fail.

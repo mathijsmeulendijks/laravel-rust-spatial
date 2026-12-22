@@ -45,7 +45,7 @@ async fn seed() -> laravel::Result<()> {
         .schema()
         .create("cities", |table| {
             schema(table);
-            table.custom::<Polygon>("area").spatial_index();
+            table.raw_column("area", "geometry(Polygon)").spatial_index();
         })
         .await?;
     db::default_connection()?
@@ -53,7 +53,10 @@ async fn seed() -> laravel::Result<()> {
         .create("shops", |table| {
             schema(table);
             table.foreign_id("city_id").nullable();
-            table.custom::<Point>("position").nullable().spatial_index();
+            table
+                .raw_column("position", "geometry(Point)")
+                .nullable()
+                .spatial_index();
         })
         .await?;
     // East touches West along one side...
@@ -289,6 +292,15 @@ async fn geographies_measure_in_meters() -> laravel::Result<()> {
         .await?;
     let kilometers = distance.unwrap().as_kilometers();
     assert!((570.0..585.0).contains(&kilometers), "{kilometers}");
+
+    // In SQL of your own, `st::value` keeps the type that PostgreSQL would otherwise guess...
+    let (from, to) = (st::value(amsterdam), st::value(berlin));
+    let own: Option<Distance> = from_dual()
+        .select([db::raw!("st_distance({from}, {to})").alias("d")])
+        .value("d")
+        .await?;
+    assert_eq!(own, distance);
+
     assert!(
         from_dual()
             .filter(st::dwithin(amsterdam, berlin, Distance::kilometers(600.0)))

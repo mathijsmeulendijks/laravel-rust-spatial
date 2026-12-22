@@ -16,12 +16,12 @@ Store points, lines, areas, and rasters in [PostGIS](https://postgis.net) column
 
 ## Installation
 
-This package needs custom column types, which aren't in a Laravel Rust release yet ([laravel/rust-framework#1379](https://github.com/laravel/rust-framework/issues/1379)). Until they are, use the branch that adds them for both crates:
+This package needs a version of Laravel Rust that isn't released yet, because custom column types came after 0.5.0 ([laravel/rust-framework#1420](https://github.com/laravel/rust-framework/pull/1420)). Until the next release, use Laravel's development branch:
 
 ```toml
 # Cargo.toml
 [dependencies]
-laravel-rust = { git = "https://github.com/mathijsmeulendijks/rust-framework", branch = "feat/custom-column-types" }
+laravel-rust = { git = "https://github.com/laravel/rust-framework", branch = "0.x" }
 laravel-rust-postgis = { git = "https://github.com/mathijsmeulendijks/laravel-rust-postgis" }
 ```
 
@@ -122,14 +122,21 @@ A function that answers yes or no is a condition for `filter`, `having`, and joi
 - **Cluster rows**: `cluster_dbscan`, `cluster_kmeans`, and `cluster_within`.
 - **Solids and advanced shapes**: `st::sfcgal`, which needs the `postgis_sfcgal` extension.
 
-For an argument that a function leaves out, pass the same values to `db::raw!`:
+For an argument that a function leaves out, write the SQL with `db::raw!`. It takes columns and other functions as they are. Wrap a geometry in `st::value`, which tells PostgreSQL its type:
 
 ```rust
 use laravel::db::{self, col};
+use laravel_rust_postgis::{Geography, Point, st};
 
 let outline = col("outline");
 let smooth = db::raw!("st_buffer({outline}, 5, 'quad_segs=16 join=mitre')");
+
+let here = st::value(Geography::new(Point::lon_lat(4.9, 52.37)));
+let there = st::value(Geography::new(Point::lon_lat(13.4, 52.52)));
+let meters = db::raw!("st_distance({here}, {there}, false)");
 ```
+
+Without `st::value`, PostgreSQL has to guess the type. Next to a column it guesses right, but between two geographies it measures in degrees instead of meters.
 
 A geometry from a polygon that crosses itself makes many functions fail. Check with `st::is_valid`, and repair with `st::make_valid`.
 
@@ -216,7 +223,7 @@ async fn tile(zoom: i32, x: i32, y: i32) -> laravel::Result<Option<Vec<u8>>> {
 
 ## Rasters
 
-Create the extension with `schema::create_raster_extension(tx)`, the column with `table.custom::<Raster>("tile")`, and its index with `schema::create_raster_index(tx, "elevations", "tile")`. PostgreSQL can't send a raster as it is, so a query has to select it with `raster::as_wkb`, and a model can't have a raster field:
+Create the extension with `schema::create_raster_extension(tx)`, the column with `table.raw_column("tile", "raster")`, and its index with `schema::create_raster_index(tx, "elevations", "tile")`. PostgreSQL can't send a raster as it is, so a query has to select it with `raster::as_wkb`, and a model can't have a raster field:
 
 ```rust
 use laravel::db::{self, col};

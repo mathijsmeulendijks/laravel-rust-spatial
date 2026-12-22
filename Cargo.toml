@@ -17,8 +17,8 @@ default = []
 geo-types = ["dep:geo-types"]
 
 [dependencies]
-# Custom column types aren't in a Laravel Rust release yet, so this uses the branch that adds them.
-laravel-rust = { git = "https://github.com/mathijsmeulendijks/rust-framework", branch = "feat/custom-column-types", default-features = false, features = ["database", "database-postgres"] }
+# Custom column types are in the framework since #1420, which has no release yet.
+laravel-rust = { git = "https://github.com/laravel/rust-framework", branch = "0.x", default-features = false, features = ["database", "database-postgres"] }
 geo-types = { version = "0.7", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

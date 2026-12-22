@@ -1,9 +1,9 @@
 //! The geometry types as database columns.
 
-use std::borrow::Cow;
+use std::fmt::Write as _;
 
 use laravel::Result;
-use laravel::db::{self, ColumnType, Driver, EncodedColumn, RawColumn};
+use laravel::db::RawColumn;
 
 use crate::{
     Bounds, CircularString, CompoundCurve, Curve, CurvePolygon, CurveSegment, Geometry, GeometryCollection,
@@ -11,55 +11,82 @@ use crate::{
     PolyhedralSurface, PostgisError, Surface, Tin, Triangle,
 };
 
-pub(crate) fn require_postgres(driver: Driver) -> Result<()> {
-    match driver {
-        Driver::Postgres => Ok(()),
-        other => Err(PostgisError::UnsupportedDatabase(other).into()),
-    }
-}
-
-/// The type of a column that holds only geometries of type `T`, such as `geometry(Point)`.
-pub(crate) fn typed_name<T: GeometryType>(base: &'static str) -> Cow<'static, str> {
-    T::KIND.map_or(Cow::Borrowed(base), |kind| format!("{base}({kind})").into())
-}
-
 /// Reads a `geometry` or `geography` column, or a `bytea` column of well-known binary.
 pub(crate) fn read<T: GeometryType>(column: &RawColumn<'_>) -> Result<T> {
-    match column.type_name() {
-        "geometry" | "geography" | "bytea" => Ok(T::from_ewkb(column.bytes())?),
+    match column.type_name {
+        "geometry" | "geography" | "bytea" => Ok(T::from_ewkb(column.bytes)?),
         other => Err(PostgisError::UnexpectedColumn(other.to_owned()).into()),
     }
 }
 
-macro_rules! columns {
-    ($($name:ident),+ $(,)?) => { $(
-        /// Stores the geometry in a `geometry` column.
-        #[db::column_type]
-        impl ColumnType for $name {
-            fn sql_type(driver: Driver) -> Result<Cow<'static, str>> {
-                require_postgres(driver)?;
-                Ok(typed_name::<Self>("geometry"))
-            }
+/// The hexadecimal text that PostGIS reads as the geometry or raster in `bytes`.
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    let mut text = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(text, "{byte:02X}");
+    }
+    text
+}
 
-            fn encode(&self, driver: Driver) -> Result<EncodedColumn> {
-                require_postgres(driver)?;
-                Ok(EncodedColumn::Binary(self.to_ewkb()))
-            }
-
-            fn decode(column: RawColumn<'_>) -> Result<Self> {
-                read(&column)
-            }
-
-            // `$1::geometry(Point)` would reject a point with a Z coordinate...
-            fn bind_sql(driver: Driver, parameter: &str) -> Result<String> {
-                require_postgres(driver)?;
-                Ok(format!("{parameter}::geometry"))
+/// Makes a type a model field, a query result, a bound value, and an argument of the functions in
+/// [`st`](crate::st), which tell PostgreSQL its type.
+macro_rules! column {
+    ($(@[$($generic:tt)+])? $type:ty, $value:ident => $sql:literal, $encode:expr, $decode:expr) => {
+        impl$(<$($generic)+>)? ::laravel::db::Decode for $type {
+            fn decode(row: &::laravel::db::Row, index: usize) -> ::laravel::Result<Self> {
+                let decode: fn(&::laravel::db::RawColumn<'_>) -> ::laravel::Result<Self> = $decode;
+                decode(&row.raw(index)?)
             }
         }
+
+        impl$(<$($generic)+>)? ::laravel::db::Nullable for $type {
+            fn null() -> ::laravel::db::Value<'static> {
+                ::laravel::db::Value::Text(None)
+            }
+        }
+
+        impl$(<$($generic)+>)? From<&$type> for ::laravel::db::Value<'_> {
+            fn from(value: &$type) -> Self {
+                let encode: fn(&$type) -> String = $encode;
+                Self::Text(Some(encode(value).into()))
+            }
+        }
+
+        impl$(<$($generic)+>)? From<$type> for ::laravel::db::Value<'_> {
+            fn from(value: $type) -> Self {
+                (&value).into()
+            }
+        }
+
+        impl$(<$($generic)+>)? From<&&$type> for ::laravel::db::Value<'_> {
+            fn from(value: &&$type) -> Self {
+                (*value).into()
+            }
+        }
+
+        impl$(<$($generic)+>)? $crate::st::Argument for &$type {
+            fn into_argument(self) -> ::laravel::db::Expr {
+                let $value = self;
+                ::laravel::db::raw!($sql).into()
+            }
+        }
+
+        impl$(<$($generic)+>)? $crate::st::Argument for $type {
+            fn into_argument(self) -> ::laravel::db::Expr {
+                (&self).into_argument()
+            }
+        }
+    };
+}
+pub(crate) use column;
+
+macro_rules! geometries {
+    ($($name:ident),+ $(,)?) => { $(
+        column!($name, value => "{value}::geometry", |geometry| hex(&geometry.to_ewkb()), read);
     )+ };
 }
 
-columns!(
+geometries!(
     Geometry,
     Point,
     LineString,
@@ -81,25 +108,14 @@ columns!(
     Surface,
 );
 
-/// Binds the box as a `box2d`, without its Z coordinates. PostgreSQL can't send a `box2d` or
-/// `box3d` column, so reading takes a geometry, as [`st::extent`](crate::st::extent) returns, or
-/// the box as text.
-#[db::column_type]
-impl ColumnType for Bounds {
-    fn sql_type(driver: Driver) -> Result<Cow<'static, str>> {
-        require_postgres(driver)?;
-        Ok("box2d".into())
+// Binds the box without its Z coordinates. PostgreSQL can't send a `box2d` or `box3d` column, so
+// reading takes a geometry, as `st::extent` returns, or the box as text.
+column!(
+    Bounds,
+    value => "{value}::box2d",
+    |bounds| Bounds { z: None, ..*bounds }.to_string(),
+    |column| match column.type_name {
+        "text" | "varchar" => Ok(std::str::from_utf8(column.bytes)?.parse()?),
+        _ => Ok(read::<Geometry>(column)?.bounds().ok_or(PostgisError::InvalidBox)?),
     }
-
-    fn encode(&self, driver: Driver) -> Result<EncodedColumn> {
-        require_postgres(driver)?;
-        Ok(EncodedColumn::Text(Self { z: None, ..*self }.to_string()))
-    }
-
-    fn decode(column: RawColumn<'_>) -> Result<Self> {
-        match column.type_name() {
-            "text" | "varchar" => Ok(std::str::from_utf8(column.bytes())?.parse()?),
-            _ => Ok(read::<Geometry>(&column)?.bounds().ok_or(PostgisError::InvalidBox)?),
-        }
-    }
-}
+);

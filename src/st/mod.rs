@@ -19,7 +19,7 @@
 //! ```
 //!
 //! For an argument that a function here leaves out, or a function of your own, use
-//! [`db::raw!`](laravel::db::raw), which takes the same values:
+//! [`db::raw!`](laravel::db::raw), with [`value`] around a geometry:
 //!
 //! ```
 //! use laravel::db::{self, col};
@@ -28,7 +28,7 @@
 //! let svg = db::raw!("st_assvg({route}, 1, 3)");
 //! ```
 
-use laravel::db::{self, Condition, Expr, IntoExpr};
+use laravel::db::{self, Condition, Expr};
 
 /// Declares functions that return an [`Expr`], or a [`Condition`] after `->`.
 macro_rules! functions {
@@ -40,8 +40,8 @@ macro_rules! functions {
             #[doc = ""]
             #[doc = concat!("SQL: `", $sql, "`")]
             #[must_use]
-            pub fn $name($($argument: impl IntoExpr),*) -> functions!(@returns $($returns)?) {
-                $(let $argument = $argument.into_expr();)*
+            pub fn $name($($argument: impl Argument),*) -> functions!(@returns $($returns)?) {
+                $(let $argument = $argument.into_argument();)*
                 db::raw!($sql).into()
             }
         )+
@@ -54,6 +54,7 @@ pub(crate) use functions;
 
 mod access;
 mod aggregate;
+mod argument;
 mod construct;
 mod export;
 mod linear;
@@ -67,6 +68,7 @@ mod transform;
 
 pub use access::*;
 pub use aggregate::*;
+pub use argument::Argument;
 pub use construct::*;
 pub use export::*;
 pub use linear::*;
@@ -74,3 +76,18 @@ pub use measurement::*;
 pub use predicate::*;
 pub use process::*;
 pub use transform::*;
+
+/// A geometry with its type, to use in your own SQL:
+///
+/// ```
+/// use laravel::db;
+/// use laravel_rust_postgis::{Geography, Point, st};
+///
+/// let here = st::value(Geography::new(Point::lon_lat(4.9, 52.37)));
+/// let there = st::value(Geography::new(Point::lon_lat(4.91, 52.37)));
+/// let meters = db::raw!("st_distance({here}, {there}, false)");
+/// ```
+#[must_use]
+pub fn value(value: impl Argument) -> Expr {
+    value.into_argument()
+}

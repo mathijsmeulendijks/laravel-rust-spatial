@@ -52,7 +52,7 @@ async fn postgis_agrees_on_every_kind() -> laravel::Result<()> {
             let row = db::query!(
                 "select st_asewkb(g) = {ewkb}, st_asbinary(g) = {wkb}, st_asewkt(st_geomfromewkt({ewkt})) = st_asewkt(g),
                     st_asbinary(st_geomfromtext({wkt})) = {wkb}, st_astext(g), g
-                from (select {geometry} as g) t"
+                from (select {geometry}::geometry as g) t"
             )
             .select_one_as::<(bool, bool, bool, bool, String, Geometry)>()
             .await?
@@ -193,7 +193,7 @@ async fn models_and_migrations_have_spatial_columns() -> laravel::Result<()> {
                     table.string("name");
                     table.spatial("position", Spatial::geography::<Point>().srid(4326)).spatial_index();
                     table.spatial("outline", Spatial::geometry::<Polygon>().srid(28992)).nullable();
-                    table.custom::<Geometry>("shape").nullable();
+                    table.raw_column("shape", "geometry").nullable();
                     table.spatial_index_using("outline", SpatialIndex::SpGist);
                     table.spatial_index_using("shape", SpatialIndex::Brin);
                     table.spatial_index_using("shape", SpatialIndex::Gist).name("shape_gist");
@@ -258,9 +258,9 @@ async fn boxes_arrays_and_rasters_are_values() -> laravel::Result<()> {
             tx.schema()
                 .create("tiles", |table| {
                     table.id();
-                    table.custom::<Raster>("tile").nullable();
-                    table.custom::<GeometryArray>("shapes").nullable();
-                    table.custom::<Geometry>("odd\"name").nullable();
+                    table.raw_column("tile", "raster").nullable();
+                    table.raw_column("shapes", "geometry[]").nullable();
+                    table.raw_column("odd\"name", "geometry").nullable();
                 })
                 .await?;
             schema::create_raster_index(tx, "tiles", "tile").await?;
