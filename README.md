@@ -1,0 +1,273 @@
+# PostGIS for Laravel Rust
+
+Store points, lines, areas, and rasters in [PostGIS](https://postgis.net) columns, and query them with [Laravel Rust](https://github.com/laravel/rust-framework)'s models and query builder.
+
+- [Installation](#installation)
+- [Migrations](#migrations)
+- [Models](#models)
+- [Queries](#queries)
+- [Geometry types](#geometry-types)
+- [Formats](#formats)
+- [Distances and areas](#distances-and-areas)
+- [Map tiles](#map-tiles)
+- [Rasters](#rasters)
+- [Compared with GeoDjango](#compared-with-geodjango)
+- [Testing](#testing)
+
+## Installation
+
+This package needs custom column types, which aren't in a Laravel Rust release yet ([laravel/rust-framework#1379](https://github.com/laravel/rust-framework/issues/1379)). Until they are, use the branch that adds them for both crates:
+
+```toml
+# Cargo.toml
+[dependencies]
+laravel-rust = { git = "https://github.com/mathijsmeulendijks/rust-framework", branch = "feat/custom-column-types" }
+laravel-rust-postgis = { git = "https://github.com/mathijsmeulendijks/laravel-rust-postgis" }
+```
+
+There's no service provider to register. The package is tested with PostGIS 3.5; functions that need a recent version of PostGIS, GEOS, or SFCGAL say so in their documentation. The optional `geo-types` feature converts to and from the [`geo-types`](https://docs.rs/geo-types) crate, for calculations in Rust.
+
+## Migrations
+
+Create the extension, and add columns with `spatial`:
+
+```rust
+use laravel::db::Transaction;
+use laravel_rust_postgis::schema::{self, PostgisBlueprint, Spatial};
+use laravel_rust_postgis::{Point, Polygon};
+
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
+    schema::create_extension(tx).await?;
+
+    tx.schema()
+        .create("places", |table| {
+            table.id();
+            table.string("name");
+            table.spatial("position", Spatial::geography::<Point>().srid(4326)).spatial_index();
+            table.spatial("outline", Spatial::geometry::<Polygon>().srid(28992)).nullable();
+        })
+        .await
+}
+```
+
+Use a `geography` for longitudes and latitudes when you measure in meters, and a `geometry` for a flat coordinate system or when you need functions that only take geometries. `.z()` and `.m()` make a column take Z coordinates and measures. `spatial_index` adds a GiST index; `table.spatial_index_using("outline", SpatialIndex::SpGist)` adds an SP-GiST or BRIN one. `schema::create_nd_index(tx, "places", "outline")` adds one that also covers Z coordinates and measures.
+
+## Models
+
+A field has the type of its geometry. Wrap it in `Geography` for a `geography` column, and in `Option` for a nullable one:
+
+```rust
+use laravel::model::{create, model};
+use laravel_rust_postgis::{Geography, Point, Polygon};
+
+#[model]
+pub struct Place {
+    pub id: i64,
+    pub name: String,
+    pub position: Geography<Point>,
+    pub outline: Option<Polygon>,
+}
+
+async fn add_office() -> laravel::Result<Place> {
+    create!(Place {
+        name: "Office",
+        position: Geography::new(Point::lon_lat(4.9, 52.37)),
+        outline: None,
+    })
+    .await
+}
+```
+
+Geometries serialize to GeoJSON, so a response or a page's props can go straight to a map.
+
+## Queries
+
+The [`st`](https://github.com/mathijsmeulendijks/laravel-rust-postgis/tree/main/src/st) module has PostGIS's functions without their `ST_`. They take model columns, `col`, geometries, other functions, and subqueries:
+
+```rust
+use laravel::db::{self, IntoExpr, col};
+use laravel::model::model;
+use laravel_rust_postgis::{Distance, Geography, Point, st};
+
+#[model]
+pub struct Place {
+    pub id: i64,
+    pub name: String,
+    pub position: Geography<Point>,
+}
+
+async fn nearby(here: Geography<Point>) -> laravel::Result<Vec<Place>> {
+    Place::query()
+        .filter(st::dwithin(Place::position, &here, Distance::kilometers(5.0)))
+        .order_by(st::knn(Place::position, &here))
+        .limit(10)
+        .get()
+        .await
+}
+
+async fn places_per_region() -> laravel::Result<Vec<(String, i64)>> {
+    db::table("regions")
+        .left_join("places", st::covers(col("regions.area"), col("places.position")))
+        .group_by(["regions.name"])
+        .select([col("regions.name").into(), col("places.id").count().alias("places")])
+        .get()
+        .await
+}
+```
+
+A function that answers yes or no is a condition for `filter`, `having`, and joins, and combines with `&`, `|`, and `!`. The others are expressions: select them with `.alias("..")`, compare them with `.lt(..)`, order by them, or aggregate them.
+
+- **Find rows with an index**: `dwithin`, `intersects`, `contains`, `covers`, `within`, and the bounding box operators such as `bbox_overlaps`. Order by `knn` instead of `distance` for the nearest rows.
+- **Join the geometries of several rows**: `union_agg`, `collect_agg`, `make_line_agg`, and `extent`, with or without `group_by`.
+- **Cluster rows**: `cluster_dbscan`, `cluster_kmeans`, and `cluster_within`.
+- **Solids and advanced shapes**: `st::sfcgal`, which needs the `postgis_sfcgal` extension.
+
+For an argument that a function leaves out, pass the same values to `db::raw!`:
+
+```rust
+use laravel::db::{self, col};
+
+let outline = col("outline");
+let smooth = db::raw!("st_buffer({outline}, 5, 'quad_segs=16 join=mitre')");
+```
+
+A geometry from a polygon that crosses itself makes many functions fail. Check with `st::is_valid`, and repair with `st::make_valid`.
+
+## Geometry types
+
+| Type | PostGIS |
+| --- | --- |
+| `Point`, `LineString`, `Polygon` | The same |
+| `MultiPoint`, `MultiLineString`, `MultiPolygon`, `GeometryCollection` | The same |
+| `CircularString`, `CompoundCurve`, `CurvePolygon`, `MultiCurve`, `MultiSurface` | Curves |
+| `PolyhedralSurface`, `Tin`, `Triangle` | Surfaces and solids |
+| `Geometry` | Any of these, for a column or a function that returns several kinds |
+| `Geography<T>` | A `geography` column of `T` |
+| `GeometryArray` | `geometry[]`, such as clusters |
+| `Bounds` | A `box2d`. Reads the box of `st::extent` |
+| `Raster` | `raster` |
+
+Each position may have a Z coordinate and a measure, and each geometry an SRID:
+
+```rust
+use laravel_rust_postgis::{Coord, GeometryType, LineString, Point, Polygon};
+
+let point = Point::new(121_900.0, 487_200.0).with_srid(28992);
+let track = LineString::new([Coord::new(0.0, 0.0).with_m(1.0), Coord::new(3.0, 4.0).with_m(2.0)])?;
+let square = Polygon::new([(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0), (0.0, 0.0)])?;
+
+assert_eq!(point.srid(), 28992);
+assert_eq!(track.coords()[1].m, Some(2.0));
+assert_eq!(square.bounds().unwrap().max_x, 4.0);
+# Ok::<_, laravel_rust_postgis::PostgisError>(())
+```
+
+A constructor returns an error for a shape that PostGIS refuses, such as a ring that isn't closed, and so do the readers of text and GeoJSON. A geometry from the database or from binary isn't checked, because PostGIS also stores invalid ones.
+
+## Formats
+
+```rust
+use laravel_rust_postgis::{Geometry, GeometryType};
+
+let geometry = Geometry::from_wkt("SRID=4326;POINT (4.9 52.37)")?;
+
+assert_eq!(geometry.to_ewkt(), "SRID=4326;POINT (4.9 52.37)");
+assert_eq!(geometry.to_geojson()?["type"], "Point");
+assert_eq!(Geometry::from_ewkb(&geometry.to_ewkb())?, geometry);
+# Ok::<_, laravel_rust_postgis::PostgisError>(())
+```
+
+Reading untrusted input is safe: the sizes in it are checked before memory is reserved, and collections nest at most 32 levels.
+
+GeoJSON is always in SRID 4326. For another coordinate system, the package writes the `crs` member that PostGIS also writes, so nothing is lost on the way back. GeoJSON has no curves and no measures: Serde writes a curve as well-known text, and leaves measures out. Transform to 4326 with `st::transform` for a map in the browser.
+
+## Distances and areas
+
+```rust
+use laravel_rust_postgis::{Area, Distance};
+
+let walk = Distance::miles(1.0) + Distance::meters(200.0);
+
+assert_eq!(walk.as_kilometers(), 1.809344);
+assert_eq!(Distance::meters(200.0) * Distance::meters(50.0), Area::hectares(1.0));
+```
+
+For another unit's square, use `Area::square(Distance::rods(1.0))`; dividing by it gives the number of them. Distances and areas bind as meters and square meters, and a selected `st::distance`, `st::length`, or `st::area` can be read into them. That's right for a `geography`, and for a `geometry` whose coordinate system uses meters.
+
+## Map tiles
+
+```rust
+use laravel::db::{self, col};
+use laravel_rust_postgis::st;
+
+async fn tile(zoom: i32, x: i32, y: i32) -> laravel::Result<Option<Vec<u8>>> {
+    let bounds = st::tile_envelope(zoom, x, y);
+    let shape = st::transform(col("outline"), 3857);
+    let rows = db::table("places")
+        .filter(st::bbox_overlaps(col("outline"), st::transform(&bounds, 28992)))
+        .select([col("name").into(), st::as_mvt_geom(shape, &bounds).alias("geom")]);
+
+    db::table(db::raw!("{rows} as rows"))
+        .select([st::as_mvt(db::raw!("rows"), "places", "geom").alias("tile")])
+        .value("tile")
+        .await
+}
+```
+
+## Rasters
+
+Create the extension with `schema::create_raster_extension(tx)`, the column with `table.custom::<Raster>("tile")`, and its index with `schema::create_raster_index(tx, "elevations", "tile")`. PostgreSQL can't send a raster as it is, so a query has to select it with `raster::as_wkb`, and a model can't have a raster field:
+
+```rust
+use laravel::db::{self, col};
+use laravel_rust_postgis::{Point, Raster, raster};
+
+async fn heights(here: Point) -> laravel::Result<Vec<(Raster, Option<f64>)>> {
+    db::table("elevations")
+        .filter(raster::intersects(col("tile"), here))
+        .select([
+            raster::as_wkb(col("tile")).alias("tile"),
+            raster::value(col("tile"), here).alias("height"),
+        ])
+        .get()
+        .await
+}
+```
+
+## Compared with GeoDjango
+
+| | GeoDjango | This package |
+| --- | --- | --- |
+| Points, lines, polygons, their multi kinds, and collections | Yes | Yes |
+| Curves, surfaces, TINs, and triangles as column types | No | Yes |
+| Z coordinates in columns | Yes | Yes |
+| Measures in columns, with or without Z | No | Yes |
+| `geography` columns | Yes | Yes |
+| Rasters | Yes, through GDAL | Yes, without GDAL in the application |
+| Spatial lookups | 34 | All of them, as functions for any part of a query |
+| Database functions | 40 | Every function of PostGIS 3.5's `postgis` extension, some under one name for several spellings, and the common ones for rasters and SFCGAL |
+| Clustering, coverages, linear referencing, and SFCGAL | No | Yes |
+| Aggregates | Collect, extent, 3D extent, line, and union | Also polygonize, clusters, coverages, and tiles |
+| Arrays of geometries | No | Yes |
+| Spatial indexes | GiST, also on every dimension and on rasters | Also SP-GiST and BRIN |
+| Distances and areas with units | Yes | Yes, with the same units |
+| Form fields, map widgets, the admin, and importing files | Yes | No |
+| Databases other than PostgreSQL | Yes | No |
+| System libraries in the application | GEOS, PROJ, and GDAL | None |
+
+GeoDjango also calculates in Python through GEOS. Here, calculate in the database, or in Rust with the `geo` crate through the `geo-types` feature.
+
+## Testing
+
+The tests need a disposable PostGIS server on which they may create databases:
+
+```shell
+docker run --rm -d -p 5432:5432 -e POSTGRES_HOST_AUTH_METHOD=trust postgis/postgis:17-3.5
+LARAVEL_TEST_POSTGIS_URL=postgres://postgres@127.0.0.1:5432/postgres cargo test --all-features -- --include-ignored
+```
+
+One of them has PostgreSQL parse every function of this package, and fails when PostGIS has a function that the package lacks.
+
+## License
+
+The package is open-sourced software licensed under the [MIT license](LICENSE.md).
