@@ -2,9 +2,12 @@
 
 use std::collections::BTreeSet;
 
-use laravel::config::database::ConnectionConfig;
 use laravel::db::{self, AssertSqlSafe};
-use laravel::testing::prelude::*;
+
+use crate::schema;
+
+#[path = "../../tests/support/mod.rs"]
+mod support;
 
 /// Functions that are left out on purpose, with another function or type here that does the same.
 const LEFT_OUT: &[(&str, &str)] = &[
@@ -49,17 +52,6 @@ const LEFT_OUT: &[(&str, &str)] = &[
     ),
 ];
 
-fn postgis() -> Application {
-    let url = std::env::var("LARAVEL_TEST_POSTGIS_URL").expect("LARAVEL_TEST_POSTGIS_URL names a database");
-    Application::configure()
-        .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_config(move |config, _| {
-            config.database.default = "postgis".into();
-            config.database.add_connection("postgis", ConnectionConfig::new(url));
-        })
-        .create()
-}
-
 /// The template with a column of the right type for each argument.
 fn filled(template: &str, plain: &str) -> String {
     let mut sql = String::new();
@@ -84,8 +76,13 @@ fn filled(template: &str, plain: &str) -> String {
 #[tokio::test]
 #[ignore = "requires LARAVEL_TEST_POSTGIS_URL"]
 async fn postgres_knows_every_function() -> laravel::Result<()> {
-    let app = postgis();
+    let app = support::app("laravel_postgis_functions").await?;
     app.scope(async || {
+        db::transaction(async |tx| {
+            schema::create_raster_extension(tx).await?;
+            schema::create_sfcgal_extension(tx).await
+        })
+        .await?;
         let modules = [
             super::access::TEMPLATES,
             super::aggregate::TEMPLATES,
