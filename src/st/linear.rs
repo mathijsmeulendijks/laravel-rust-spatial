@@ -4,9 +4,10 @@ use super::*;
 
 functions! {
     /// The point at a `fraction` of the line, from 0 to 1.
-    line_interpolate_point(line, fraction) = "st_lineinterpolatepoint({line}, {fraction}::float8)";
+    line_interpolate_point(line, fraction) = "st_lineinterpolatepoint({line}, {fraction}::float8)",
+        mysql = "st_lineinterpolatepoint({line}, {fraction})";
     /// Points at every `fraction` of the line.
-    line_interpolate_points(line, fraction) = "st_lineinterpolatepoints({line}, {fraction}::float8, true)";
+    line_interpolate_points(line, fraction) = "st_lineinterpolatepoints({line}, {fraction}::float8, true)", mysql = "if(st_numgeometries(st_lineinterpolatepoints({line}, {fraction})) = 1, st_geometryn(st_lineinterpolatepoints({line}, {fraction}), 1), st_lineinterpolatepoints({line}, {fraction}))";
     /// The point at a `fraction` of the line, with Z coordinates.
     line_interpolate_point_3d(line, fraction) = "st_3dlineinterpolatepoint({line}, {fraction}::float8)";
     /// How far along the line the closest position to `point` is, from 0 to 1.

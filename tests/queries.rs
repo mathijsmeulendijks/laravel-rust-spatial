@@ -8,7 +8,7 @@ mod support;
 use laravel::db::schema::Blueprint;
 use laravel::db::{self, col, exists, expr};
 use laravel::model::{BelongsTo, HasMany, model};
-use laravel_rust_postgis::{
+use laravel_rust_spatial::{
     Bounds, Distance, Geography, Geometry, GeometryArray, GeometryType, LineString, Point, Polygon, st,
 };
 

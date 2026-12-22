@@ -7,7 +7,20 @@ use laravel::db::{self, AssertSqlSafe};
 use crate::schema;
 
 #[path = "../../tests/support/mod.rs"]
-mod support;
+pub(super) mod support;
+
+pub(super) const MODULES: &[&[super::Template]] = &[
+    super::access::TEMPLATES,
+    super::aggregate::TEMPLATES,
+    super::construct::TEMPLATES,
+    super::export::TEMPLATES,
+    super::linear::TEMPLATES,
+    super::measurement::TEMPLATES,
+    super::predicate::TEMPLATES,
+    super::process::TEMPLATES,
+    super::transform::TEMPLATES,
+    super::sfcgal::TEMPLATES,
+];
 
 /// Functions that are left out on purpose, with another function or type here that does the same.
 const LEFT_OUT: &[(&str, &str)] = &[
@@ -83,35 +96,24 @@ async fn postgres_knows_every_function() -> laravel::Result<()> {
             schema::create_sfcgal_extension(tx).await
         })
         .await?;
-        let modules = [
-            super::access::TEMPLATES,
-            super::aggregate::TEMPLATES,
-            super::construct::TEMPLATES,
-            super::export::TEMPLATES,
-            super::linear::TEMPLATES,
-            super::measurement::TEMPLATES,
-            super::predicate::TEMPLATES,
-            super::process::TEMPLATES,
-            super::transform::TEMPLATES,
-            super::sfcgal::TEMPLATES,
-        ];
-        let geometry = modules.into_iter().flatten().map(|template| (template, "t.shape"));
+        let geometry = MODULES.iter().copied().flatten().map(|template| (template, "t.shape"));
         let raster = crate::raster::TEMPLATES.iter().map(|template| (template, "t.raster"));
         let source = "(select null::geometry as shape, null::raster as raster, null::text as words offset 0) t";
 
         let mut failures = Vec::new();
-        for ((name, template), plain) in geometry.chain(raster) {
-            let sql = format!("explain select {} from {source}", filled(template, plain));
+        for (super::Template { name, postgres, .. }, plain) in geometry.chain(raster) {
+            let sql = format!("explain select {} from {source}", filled(postgres, plain));
             if let Err(error) = db::default_connection()?.query(AssertSqlSafe(sql)).select().await {
                 failures.push(format!("{name}: {error}"));
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
 
-        let used: String = modules
-            .into_iter()
+        let used: String = MODULES
+            .iter()
+            .copied()
             .flatten()
-            .map(|(_, template)| format!("{template} "))
+            .map(|template| format!("{} ", template.postgres))
             .collect();
         let left_out: BTreeSet<&str> = LEFT_OUT.iter().flat_map(|(names, _)| names.split(' ')).collect();
         let known: Vec<String> = db::default_connection()?

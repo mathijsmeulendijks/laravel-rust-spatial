@@ -12,16 +12,16 @@ pub use parts::{
 pub use simple::{CircularString, LineString, Point, Polygon, Triangle};
 
 use crate::codec::{Root, Tree, geojson, valid, wkb, wkt};
-use crate::{Bounds, Dimensions, PostgisError};
+use crate::{Bounds, Dimensions, SpatialError};
 
 mod sealed {
     use crate::codec::{Root, Tree};
-    use crate::{Dimensions, PostgisError};
+    use crate::{Dimensions, SpatialError};
 
     /// What the formats need from each type. Sealed, so it can change.
     pub trait Shape: Sized {
         fn tree(&self) -> Tree<'_>;
-        fn from_root(root: Root<'static>) -> Result<Self, PostgisError>;
+        fn from_root(root: Root<'static>) -> Result<Self, SpatialError>;
         fn set_srid(&mut self, srid: i32);
         /// Only for an empty geometry, whose positions can't have other dimensions.
         fn set_dimensions(&mut self, dimensions: Dimensions);
@@ -34,7 +34,7 @@ pub(crate) use sealed::Shape;
 /// What every geometry type can do.
 ///
 /// ```
-/// use laravel_rust_postgis::{GeometryType, LineString, Point};
+/// use laravel_rust_spatial::{GeometryType, LineString, Point};
 ///
 /// let point = Point::new(4.9, 52.37).with_srid(4326);
 /// assert_eq!(point.to_ewkt(), "SRID=4326;POINT (4.9 52.37)");
@@ -42,7 +42,7 @@ pub(crate) use sealed::Shape;
 ///
 /// let line = LineString::from_wkt("LINESTRING (0 0, 3 4)")?;
 /// assert_eq!(line.bounds().unwrap().max_y, 4.0);
-/// # Ok::<_, laravel_rust_postgis::PostgisError>(())
+/// # Ok::<_, laravel_rust_spatial::SpatialError>(())
 /// ```
 pub trait GeometryType: Shape + Clone + std::fmt::Debug + PartialEq + Send + Sync + 'static {
     /// The kind that a column of this type holds, or `None` when it holds several.
@@ -117,7 +117,7 @@ pub trait GeometryType: Shape + Clone + std::fmt::Debug + PartialEq + Send + Syn
     ///
     /// Returns an error for a curve, which GeoJSON doesn't have, and for a coordinate that isn't a
     /// finite number.
-    fn to_geojson(&self) -> Result<serde_json::Value, PostgisError> {
+    fn to_geojson(&self) -> Result<serde_json::Value, SpatialError> {
         geojson::write(&self.root())
     }
 
@@ -127,7 +127,7 @@ pub trait GeometryType: Shape + Clone + std::fmt::Debug + PartialEq + Send + Syn
     /// # Errors
     ///
     /// Returns an error when the bytes aren't valid or hold another kind of geometry.
-    fn from_ewkb(bytes: &[u8]) -> Result<Self, PostgisError> {
+    fn from_ewkb(bytes: &[u8]) -> Result<Self, SpatialError> {
         Self::from_root(wkb::read(bytes)?)
     }
 
@@ -137,7 +137,7 @@ pub trait GeometryType: Shape + Clone + std::fmt::Debug + PartialEq + Send + Syn
     ///
     /// Returns an error when the text or the shape isn't valid, or when it's another kind of
     /// geometry.
-    fn from_wkt(text: &str) -> Result<Self, PostgisError> {
+    fn from_wkt(text: &str) -> Result<Self, SpatialError> {
         let root = wkt::read(text)?;
         valid::check(&root.tree)?;
         Self::from_root(root)
@@ -149,7 +149,7 @@ pub trait GeometryType: Shape + Clone + std::fmt::Debug + PartialEq + Send + Syn
     ///
     /// Returns an error when the JSON isn't a GeoJSON geometry, when the shape isn't valid, or when
     /// it's another kind.
-    fn from_geojson(json: &serde_json::Value) -> Result<Self, PostgisError> {
+    fn from_geojson(json: &serde_json::Value) -> Result<Self, SpatialError> {
         let root = geojson::read(json)?;
         valid::check(&root.tree)?;
         Self::from_root(root)
@@ -175,13 +175,13 @@ pub trait GeometryType: Shape + Clone + std::fmt::Debug + PartialEq + Send + Syn
 
 /// The parts' shared SRID and dimensions. A part without an SRID takes that of the others, and
 /// an empty part takes the others' dimensions.
-fn shared<'a, P: GeometryType + 'a>(parts: impl IntoIterator<Item = &'a P>) -> Result<(i32, Dimensions), PostgisError> {
+fn shared<'a, P: GeometryType + 'a>(parts: impl IntoIterator<Item = &'a P>) -> Result<(i32, Dimensions), SpatialError> {
     let (mut srid, mut dimensions, mut fallback) = (0, None, Dimensions::Xy);
     for part in parts {
         match (srid, part.srid_of()) {
             (_, 0) => {}
             (0, found) => srid = found,
-            (known, found) if known != found => return Err(PostgisError::MixedSrids(known, found)),
+            (known, found) if known != found => return Err(SpatialError::MixedSrids(known, found)),
             _ => {}
         }
         let found = part.dimensions_of();
@@ -190,7 +190,7 @@ fn shared<'a, P: GeometryType + 'a>(parts: impl IntoIterator<Item = &'a P>) -> R
             continue;
         }
         match dimensions {
-            Some(known) if known != found => return Err(PostgisError::MixedDimensions(known, found)),
+            Some(known) if known != found => return Err(SpatialError::MixedDimensions(known, found)),
             _ => dimensions = Some(found),
         }
     }
@@ -199,7 +199,7 @@ fn shared<'a, P: GeometryType + 'a>(parts: impl IntoIterator<Item = &'a P>) -> R
 }
 
 /// `shape`, unless PostGIS would refuse it.
-fn checked<T: Shape>(shape: T) -> Result<T, PostgisError> {
+fn checked<T: Shape>(shape: T) -> Result<T, SpatialError> {
     valid::check(&shape.tree())?;
     Ok(shape)
 }
@@ -214,9 +214,9 @@ macro_rules! text {
         }
 
         impl std::str::FromStr for $name {
-            type Err = PostgisError;
+            type Err = SpatialError;
 
-            fn from_str(text: &str) -> Result<Self, PostgisError> {
+            fn from_str(text: &str) -> Result<Self, SpatialError> {
                 Self::from_wkt(text)
             }
         }
@@ -245,8 +245,8 @@ text!(
     Surface,
 );
 
-fn wrong_shape(tree: &Tree<'_>, expected: &'static str) -> PostgisError {
-    PostgisError::UnexpectedKind {
+fn wrong_shape(tree: &Tree<'_>, expected: &'static str) -> SpatialError {
+    SpatialError::UnexpectedKind {
         expected,
         actual: tree.kind,
     }

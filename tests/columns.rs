@@ -6,9 +6,9 @@ mod support;
 
 use laravel::db::{self, AssertSqlSafe, col};
 use laravel::model::{create, model, update};
-use laravel_rust_postgis::raster::{self, Band, Pixels, Placement, Raster};
-use laravel_rust_postgis::schema::{self, PostgisBlueprint, Spatial, SpatialIndex};
-use laravel_rust_postgis::{
+use laravel_rust_spatial::raster::{self, Band, Pixels, Placement, Raster};
+use laravel_rust_spatial::schema::{self, Spatial, SpatialBlueprint, SpatialIndex};
+use laravel_rust_spatial::{
     Bounds, Geography, Geometry, GeometryArray, GeometryType, LineString, MultiPolygon, Point, Polygon, st,
 };
 

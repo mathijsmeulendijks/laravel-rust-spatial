@@ -1,13 +1,13 @@
 use std::fmt;
 use std::str::FromStr;
 
-use crate::{Coord, PostgisError};
+use crate::{Coord, Polygon, SpatialError};
 
 /// A bounding box, such as the visible part of a map. It's PostGIS's `box2d`, or its `box3d` when
 /// it has Z coordinates.
 ///
 /// ```
-/// use laravel_rust_postgis::Bounds;
+/// use laravel_rust_spatial::Bounds;
 ///
 /// let bounds = Bounds::new(3.3, 50.7, 7.2, 53.6);
 /// assert!(bounds.contains((4.9, 52.37)));
@@ -83,6 +83,26 @@ impl Bounds {
         self.min_x <= other.max_x && other.min_x <= self.max_x && self.min_y <= other.max_y && other.min_y <= self.max_y
     }
 
+    /// The box as a polygon, without an SRID and Z coordinates.
+    #[must_use]
+    pub fn polygon(&self) -> Polygon {
+        let Self {
+            min_x,
+            min_y,
+            max_x,
+            max_y,
+            ..
+        } = *self;
+        let ring = [
+            (min_x, min_y),
+            (max_x, min_y),
+            (max_x, max_y),
+            (min_x, max_y),
+            (min_x, min_y),
+        ];
+        Polygon::from_box(ring.map(Coord::from).to_vec())
+    }
+
     pub(crate) fn extend(bounds: &mut Option<Self>, coord: &Coord) {
         let point = Self {
             min_x: coord.x,
@@ -119,25 +139,25 @@ impl fmt::Display for Bounds {
 }
 
 impl FromStr for Bounds {
-    type Err = PostgisError;
+    type Err = SpatialError;
 
-    fn from_str(text: &str) -> Result<Self, PostgisError> {
+    fn from_str(text: &str) -> Result<Self, SpatialError> {
         let (corners, count) = match text.strip_prefix("BOX3D(") {
             Some(rest) => (rest, 3),
-            None => (text.strip_prefix("BOX(").ok_or(PostgisError::InvalidBox)?, 2),
+            None => (text.strip_prefix("BOX(").ok_or(SpatialError::InvalidBox)?, 2),
         };
         let numbers: Vec<f64> = corners
             .strip_suffix(')')
-            .ok_or(PostgisError::InvalidBox)?
+            .ok_or(SpatialError::InvalidBox)?
             .split([',', ' '])
-            .map(|number| number.parse().map_err(|_| PostgisError::InvalidBox))
+            .map(|number| number.parse().map_err(|_| SpatialError::InvalidBox))
             .collect::<Result<_, _>>()?;
         match (count, numbers.as_slice()) {
             (2, &[min_x, min_y, max_x, max_y]) => Ok(Self::new(min_x, min_y, max_x, max_y)),
             (3, &[min_x, min_y, low, max_x, max_y, high]) => {
                 Ok(Self::new(min_x, min_y, max_x, max_y).with_z(low, high))
             }
-            _ => Err(PostgisError::InvalidBox),
+            _ => Err(SpatialError::InvalidBox),
         }
     }
 }

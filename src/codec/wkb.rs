@@ -1,7 +1,7 @@
 //! Well-known binary, with the SRID and dimension flags of PostGIS's extended form.
 
 use super::{MAX_DEPTH, Node, Root, Tree};
-use crate::{Coord, Dimensions, GeometryKind, PostgisError};
+use crate::{Coord, Dimensions, GeometryKind, SpatialError};
 
 const HAS_Z: u32 = 0x8000_0000;
 const HAS_M: u32 = 0x4000_0000;
@@ -78,11 +78,11 @@ fn write_coord(out: &mut Vec<u8>, coord: &Coord) {
         .for_each(|ordinate| out.extend(ordinate.to_le_bytes()));
 }
 
-pub(crate) fn read(bytes: &[u8]) -> Result<Root<'static>, PostgisError> {
+pub(crate) fn read(bytes: &[u8]) -> Result<Root<'static>, SpatialError> {
     let mut reader = Reader { bytes, little: true };
     let (tree, header) = reader.tree(0)?;
     if !reader.bytes.is_empty() {
-        return Err(PostgisError::InvalidWkb("there are bytes after the geometry"));
+        return Err(SpatialError::InvalidWkb("there are bytes after the geometry"));
     }
 
     Ok(Root {
@@ -106,7 +106,7 @@ pub(crate) struct Reader<'a> {
 
 macro_rules! read_number {
     ($($name:ident: $type:ty),+) => { $(
-        pub(crate) fn $name(&mut self) -> Result<$type, PostgisError> {
+        pub(crate) fn $name(&mut self) -> Result<$type, SpatialError> {
             let bytes = self.array()?;
             Ok(if self.little { <$type>::from_le_bytes(bytes) } else { <$type>::from_be_bytes(bytes) })
         }
@@ -114,30 +114,30 @@ macro_rules! read_number {
 }
 
 impl Reader<'_> {
-    pub(crate) fn array<const N: usize>(&mut self) -> Result<[u8; N], PostgisError> {
+    pub(crate) fn array<const N: usize>(&mut self) -> Result<[u8; N], SpatialError> {
         let (value, rest) = self
             .bytes
             .split_first_chunk()
-            .ok_or(PostgisError::InvalidWkb("it ends too early"))?;
+            .ok_or(SpatialError::InvalidWkb("it ends too early"))?;
         self.bytes = rest;
         Ok(*value)
     }
 
     read_number!(u8: u8, i8: i8, u16: u16, i16: i16, u32: u32, i32: i32, f32: f32, f64: f64);
 
-    fn header(&mut self) -> Result<Header, PostgisError> {
+    fn header(&mut self) -> Result<Header, SpatialError> {
         self.little = match self.array::<1>()? {
             [0] => false,
             [1] => true,
-            _ => return Err(PostgisError::InvalidWkb("the byte order must be 0 or 1")),
+            _ => return Err(SpatialError::InvalidWkb("the byte order must be 0 or 1")),
         };
         let code = self.u32()?;
         let plain = code & !FLAGS;
         let iso = plain / 1000;
         if iso > 3 {
-            return Err(PostgisError::InvalidWkb("unknown geometry kind"));
+            return Err(SpatialError::InvalidWkb("unknown geometry kind"));
         }
-        let kind = GeometryKind::from_code(plain % 1000).ok_or(PostgisError::InvalidWkb("unknown geometry kind"))?;
+        let kind = GeometryKind::from_code(plain % 1000).ok_or(SpatialError::InvalidWkb("unknown geometry kind"))?;
         let dimensions = Dimensions::new(code & HAS_Z != 0 || iso & 1 != 0, code & HAS_M != 0 || iso & 2 != 0);
         let srid = if code & HAS_SRID == 0 { 0 } else { self.i32()? };
 
@@ -146,17 +146,17 @@ impl Reader<'_> {
 
     /// A count of items of at least `size` bytes, checked against the bytes left before anything
     /// allocates room for them.
-    fn count(&mut self, size: usize) -> Result<usize, PostgisError> {
+    fn count(&mut self, size: usize) -> Result<usize, SpatialError> {
         let count = self.u32()? as usize;
         if count > self.bytes.len() / size {
-            return Err(PostgisError::InvalidWkb("it ends too early"));
+            return Err(SpatialError::InvalidWkb("it ends too early"));
         }
         Ok(count)
     }
 
-    fn tree(&mut self, depth: usize) -> Result<(Tree<'static>, Header), PostgisError> {
+    fn tree(&mut self, depth: usize) -> Result<(Tree<'static>, Header), SpatialError> {
         if depth > MAX_DEPTH {
-            return Err(PostgisError::InvalidWkb("collections nest too deep"));
+            return Err(SpatialError::InvalidWkb("collections nest too deep"));
         }
         let header = self.header()?;
         let node = match header.kind {
@@ -189,18 +189,18 @@ impl Reader<'_> {
         ))
     }
 
-    fn part(&mut self, parent: GeometryKind, outer: &Header, depth: usize) -> Result<Tree<'static>, PostgisError> {
+    fn part(&mut self, parent: GeometryKind, outer: &Header, depth: usize) -> Result<Tree<'static>, SpatialError> {
         let (tree, header) = self.tree(depth + 1)?;
         if header.dimensions != outer.dimensions {
-            return Err(PostgisError::MixedDimensions(outer.dimensions, header.dimensions));
+            return Err(SpatialError::MixedDimensions(outer.dimensions, header.dimensions));
         }
         if parent.accepts(tree.kind) != Some(true) {
-            return Err(PostgisError::InvalidWkb("a part has a kind that its parent can't hold"));
+            return Err(SpatialError::InvalidWkb("a part has a kind that its parent can't hold"));
         }
         Ok(tree)
     }
 
-    fn coords(&mut self, dimensions: Dimensions) -> Result<Vec<Coord>, PostgisError> {
+    fn coords(&mut self, dimensions: Dimensions) -> Result<Vec<Coord>, SpatialError> {
         let count = self.count(dimensions.count() * 8)?;
         (0..count).map(|_| Coord::read(dimensions, || self.f64())).collect()
     }

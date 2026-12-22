@@ -4,7 +4,8 @@ use super::*;
 
 functions! {
     /// The geometry converted to another coordinate system.
-    transform(geometry, srid) = "st_transform({geometry}, {srid}::int4)";
+    transform(geometry, srid) = "st_transform({geometry}, {srid}::int4)",
+        mysql = "st_transform({geometry}, {srid})";
     /// The geometry converted to a coordinate system in PROJ text, such as `+proj=robin`.
     transform_to(geometry, projection) = "st_transform({geometry}, {projection}::text)";
     /// The geometry converted between coordinate systems in PROJ text.
@@ -16,7 +17,9 @@ functions! {
     inverse_transform_pipeline(geometry, pipeline, srid) =
         "st_inversetransformpipeline({geometry}, {pipeline}::text, {srid}::int4)";
     /// The geometry with another SRID and the same coordinates.
-    set_srid(geometry, srid) = "st_setsrid({geometry}, {srid}::int4)";
+    set_srid(geometry, srid) = "st_setsrid({geometry}, {srid}::int4)",
+        mysql = "st_srid({geometry}, {srid})",
+        mariadb = "st_geomfromwkb(st_asbinary({geometry}), {srid})";
 
     /// The geometry moved.
     translate(geometry, dx, dy) = "st_translate({geometry}, {dx}::float8, {dy}::float8)";

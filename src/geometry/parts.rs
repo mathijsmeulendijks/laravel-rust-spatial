@@ -5,7 +5,7 @@ use super::{
     checked, shared, wrong_shape,
 };
 use crate::codec::{Node, Root, Tree};
-use crate::{Dimensions, PostgisError};
+use crate::{Dimensions, SpatialError};
 
 macro_rules! multi {
     ($($(#[$doc:meta])* $name:ident($part:ident);)+) => { $(
@@ -24,7 +24,7 @@ macro_rules! multi {
             ///
             /// Returns an error when the parts have different SRIDs or dimensions, or don't form a
             /// valid shape.
-            pub fn new(parts: impl IntoIterator<Item: Into<$part>>) -> Result<Self, PostgisError> {
+            pub fn new(parts: impl IntoIterator<Item: Into<$part>>) -> Result<Self, SpatialError> {
                 let mut parts: Vec<$part> = parts.into_iter().map(Into::into).collect();
                 let (srid, dimensions) = shared(&parts)?;
                 parts.iter_mut().for_each(|part| part.set_srid(srid));
@@ -68,7 +68,7 @@ macro_rules! multi {
                 Tree { kind: GeometryKind::$name, node: Node::Parts(self.parts.iter().map(Shape::tree).collect()) }
             }
 
-            fn from_root(root: Root<'static>) -> Result<Self, PostgisError> {
+            fn from_root(root: Root<'static>) -> Result<Self, SpatialError> {
                 let Root { srid, dimensions, tree } = root;
                 match tree {
                     Tree { kind: GeometryKind::$name, node: Node::Parts(parts) } => {
@@ -109,11 +109,11 @@ multi! {
     /// Several points.
     ///
     /// ```
-    /// use laravel_rust_postgis::MultiPoint;
+    /// use laravel_rust_spatial::MultiPoint;
     ///
     /// let points = MultiPoint::new([(0.0, 0.0), (1.0, 1.0)])?;
     /// assert_eq!(points.parts().len(), 2);
-    /// # Ok::<_, laravel_rust_postgis::PostgisError>(())
+    /// # Ok::<_, laravel_rust_spatial::SpatialError>(())
     /// ```
     MultiPoint(Point);
     /// Several line strings.
@@ -135,14 +135,14 @@ multi! {
     /// Geometries of any kind.
     ///
     /// ```
-    /// use laravel_rust_postgis::{Geometry, GeometryCollection, LineString, Point};
+    /// use laravel_rust_spatial::{Geometry, GeometryCollection, LineString, Point};
     ///
     /// let collection = GeometryCollection::new([
     ///     Geometry::from(Point::new(0.0, 0.0)),
     ///     LineString::new([(0.0, 0.0), (1.0, 1.0)])?.into(),
     /// ])?;
     /// assert_eq!(collection.parts().len(), 2);
-    /// # Ok::<_, laravel_rust_postgis::PostgisError>(())
+    /// # Ok::<_, laravel_rust_spatial::SpatialError>(())
     /// ```
     GeometryCollection(Geometry);
 }

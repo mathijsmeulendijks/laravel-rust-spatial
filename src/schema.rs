@@ -3,15 +3,15 @@
 use std::fmt::Write as _;
 
 use laravel::db::schema::{Blueprint, ColumnDefinition, IndexDefinition};
-use laravel::db::{AssertSqlSafe, Transaction};
+use laravel::db::{AssertSqlSafe, Driver, Transaction};
 
-use crate::{Dimensions, GeometryType};
+use crate::{Dimensions, GeometryType, driver};
 
 /// A `geometry` or `geography` column that only takes some geometries.
 ///
 /// ```
-/// use laravel_rust_postgis::schema::Spatial;
-/// use laravel_rust_postgis::{Geometry, Point, Polygon};
+/// use laravel_rust_spatial::schema::Spatial;
+/// use laravel_rust_spatial::{Geometry, Point, Polygon};
 ///
 /// assert_eq!(Spatial::geometry::<Point>().srid(4326).to_string(), "geometry(Point, 4326)");
 /// assert_eq!(Spatial::geography::<Polygon>().to_string(), "geography(Polygon)");
@@ -57,6 +57,20 @@ impl Spatial {
         }
     }
 
+    /// The type in the SQL of `driver`. MySQL and MariaDB refuse PostgreSQL's type, which this keeps
+    /// for Z coordinates and measures because they don't have them.
+    fn sql(self, driver: Driver) -> String {
+        let has_srid = match driver {
+            Driver::Sqlite => return "blob".into(),
+            Driver::MySql if self.dimensions == Dimensions::Xy => "srid ",
+            Driver::MariaDb if self.dimensions == Dimensions::Xy => "ref_system_id=",
+            _ => return self.to_string(),
+        };
+        let kind = self.kind.unwrap_or("geometry").to_lowercase();
+        let srid = self.srid.or((self.base == "geography").then_some(4326));
+        srid.map_or_else(|| kind.clone(), |srid| format!("{kind} {has_srid}{srid}"))
+    }
+
     /// Only take geometries with a Z coordinate.
     #[must_use]
     pub const fn z(self) -> Self {
@@ -76,7 +90,7 @@ impl Spatial {
     }
 }
 
-/// The type as SQL.
+/// The type in PostgreSQL's SQL.
 impl std::fmt::Display for Spatial {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(self.base)?;
@@ -109,13 +123,13 @@ pub enum SpatialIndex {
 }
 
 /// Spatial columns and indexes for [`Blueprint`].
-pub trait PostgisBlueprint {
+pub trait SpatialBlueprint {
     /// Add a spatial column.
     ///
     /// ```
     /// use laravel::db::Transaction;
-    /// use laravel_rust_postgis::schema::{PostgisBlueprint, Spatial};
-    /// use laravel_rust_postgis::{Point, schema};
+    /// use laravel_rust_spatial::schema::{SpatialBlueprint, Spatial};
+    /// use laravel_rust_spatial::{Point, schema};
     ///
     /// pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     ///     schema::create_extension(tx).await?;
@@ -134,9 +148,9 @@ pub trait PostgisBlueprint {
     fn spatial_index_using(&mut self, column: &str, index: SpatialIndex) -> &mut IndexDefinition;
 }
 
-impl PostgisBlueprint for Blueprint {
+impl SpatialBlueprint for Blueprint {
     fn spatial(&mut self, name: &str, column: Spatial) -> &mut ColumnDefinition {
-        self.raw_column(name, AssertSqlSafe(column.to_string()))
+        self.raw_column(name, AssertSqlSafe(column.sql(driver::current())))
     }
 
     fn spatial_index_using(&mut self, column: &str, index: SpatialIndex) -> &mut IndexDefinition {
@@ -193,12 +207,15 @@ fn quoted(identifier: &str) -> String {
 }
 
 async fn create(tx: &mut Transaction<'_>, statement: &'static str) -> laravel::Result<()> {
+    if tx.driver() != Driver::Postgres {
+        return Ok(());
+    }
     tx.query(statement).statement().await?;
     Ok(())
 }
 
 /// Create the `postgis` extension if the database doesn't have it. The database user needs the
-/// right to create extensions.
+/// right to create extensions. This does nothing on another database than PostgreSQL.
 ///
 /// # Errors
 ///

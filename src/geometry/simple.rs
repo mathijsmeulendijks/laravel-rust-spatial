@@ -3,12 +3,12 @@
 use super::{GeometryKind, GeometryType, Shape, checked, wrong_shape};
 use crate::codec::{Node, Root, Tree};
 use crate::coord::shared_dimensions;
-use crate::{Coord, Dimensions, PostgisError};
+use crate::{Coord, Dimensions, SpatialError};
 
 /// A single position, which may be empty.
 ///
 /// ```
-/// use laravel_rust_postgis::{GeometryType, Point};
+/// use laravel_rust_spatial::{GeometryType, Point};
 ///
 /// let point = Point::new(4.9, 52.37).with_srid(4326);
 /// assert_eq!((point.x(), point.y()), (Some(4.9), Some(52.37)));
@@ -102,7 +102,7 @@ impl Shape for Point {
         }
     }
 
-    fn from_root(root: Root<'static>) -> Result<Self, PostgisError> {
+    fn from_root(root: Root<'static>) -> Result<Self, SpatialError> {
         match root.tree {
             Tree {
                 kind: GeometryKind::Point,
@@ -148,7 +148,7 @@ macro_rules! shape {
                 }
             }
 
-            fn from_root(root: Root<'static>) -> Result<Self, PostgisError> {
+            fn from_root(root: Root<'static>) -> Result<Self, SpatialError> {
                 match root.tree {
                     Tree {
                         kind: GeometryKind::$name,
@@ -185,7 +185,7 @@ macro_rules! shape {
     };
 }
 
-fn collect(coords: impl IntoIterator<Item: Into<Coord>>) -> Result<(Vec<Coord>, Dimensions), PostgisError> {
+fn collect(coords: impl IntoIterator<Item: Into<Coord>>) -> Result<(Vec<Coord>, Dimensions), SpatialError> {
     let coords: Vec<Coord> = coords.into_iter().map(Into::into).collect();
     let dimensions = shared_dimensions(coords.iter().map(Coord::dimensions))?;
     Ok((coords, dimensions))
@@ -194,12 +194,12 @@ fn collect(coords: impl IntoIterator<Item: Into<Coord>>) -> Result<(Vec<Coord>, 
 /// Positions connected by straight lines.
 ///
 /// ```
-/// use laravel_rust_postgis::LineString;
+/// use laravel_rust_spatial::LineString;
 ///
 /// let line = LineString::new([(0.0, 0.0), (3.0, 4.0)])?;
 /// assert_eq!(line.coords().len(), 2);
 /// assert!(LineString::new([(0.0, 0.0)]).is_err());
-/// # Ok::<_, laravel_rust_postgis::PostgisError>(())
+/// # Ok::<_, laravel_rust_spatial::SpatialError>(())
 /// ```
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LineString {
@@ -216,7 +216,7 @@ impl LineString {
     /// # Errors
     ///
     /// Returns an error for a single position, or when the positions have different dimensions.
-    pub fn new(coords: impl IntoIterator<Item: Into<Coord>>) -> Result<Self, PostgisError> {
+    pub fn new(coords: impl IntoIterator<Item: Into<Coord>>) -> Result<Self, SpatialError> {
         let (coords, dimensions) = collect(coords)?;
         checked(Self {
             srid: 0,
@@ -250,7 +250,7 @@ impl CircularString {
     ///
     /// Returns an error when the number of positions is even or one, or when they have different
     /// dimensions.
-    pub fn new(coords: impl IntoIterator<Item: Into<Coord>>) -> Result<Self, PostgisError> {
+    pub fn new(coords: impl IntoIterator<Item: Into<Coord>>) -> Result<Self, SpatialError> {
         let (coords, dimensions) = collect(coords)?;
         checked(Self {
             srid: 0,
@@ -269,7 +269,7 @@ impl CircularString {
 /// An area with an outer ring and any number of holes.
 ///
 /// ```
-/// use laravel_rust_postgis::Polygon;
+/// use laravel_rust_spatial::Polygon;
 ///
 /// let square = Polygon::new([(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0), (0.0, 0.0)])?;
 /// let ring = square.with_hole([(1.0, 1.0), (2.0, 1.0), (2.0, 2.0), (1.0, 1.0)])?;
@@ -277,7 +277,7 @@ impl CircularString {
 ///
 /// // The last position has to be the first one...
 /// assert!(Polygon::new([(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)]).is_err());
-/// # Ok::<_, laravel_rust_postgis::PostgisError>(())
+/// # Ok::<_, laravel_rust_spatial::SpatialError>(())
 /// ```
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Polygon {
@@ -289,13 +289,21 @@ pub struct Polygon {
 shape!(Polygon, Rings(rings));
 
 impl Polygon {
+    pub(crate) fn from_box(ring: Vec<Coord>) -> Self {
+        Self {
+            srid: 0,
+            dimensions: Dimensions::Xy,
+            rings: vec![ring],
+        }
+    }
+
     /// An area inside the ring `exterior`, whose last position repeats the first.
     ///
     /// # Errors
     ///
     /// Returns an error when the ring isn't closed, has fewer than four positions, or has
     /// positions with different dimensions.
-    pub fn new(exterior: impl IntoIterator<Item: Into<Coord>>) -> Result<Self, PostgisError> {
+    pub fn new(exterior: impl IntoIterator<Item: Into<Coord>>) -> Result<Self, SpatialError> {
         let (ring, dimensions) = collect(exterior)?;
         checked(Self {
             srid: 0,
@@ -310,16 +318,16 @@ impl Polygon {
     ///
     /// Returns an error when the ring is invalid, as in [`new`](Self::new), when its dimensions
     /// differ from the outer ring's, or when the polygon is empty.
-    pub fn with_hole(mut self, hole: impl IntoIterator<Item: Into<Coord>>) -> Result<Self, PostgisError> {
+    pub fn with_hole(mut self, hole: impl IntoIterator<Item: Into<Coord>>) -> Result<Self, SpatialError> {
         let (ring, dimensions) = collect(hole)?;
         if self.rings.is_empty() {
-            return Err(PostgisError::InvalidShape(
+            return Err(SpatialError::InvalidShape(
                 GeometryKind::Polygon,
                 "an empty polygon can't have holes",
             ));
         }
         if dimensions != self.dimensions {
-            return Err(PostgisError::MixedDimensions(self.dimensions, dimensions));
+            return Err(SpatialError::MixedDimensions(self.dimensions, dimensions));
         }
         self.rings.push(ring);
         checked(self)
@@ -360,7 +368,7 @@ impl Triangle {
     /// # Errors
     ///
     /// Returns an error when the corners have different dimensions.
-    pub fn new(corners: [impl Into<Coord>; 3]) -> Result<Self, PostgisError> {
+    pub fn new(corners: [impl Into<Coord>; 3]) -> Result<Self, SpatialError> {
         let (mut ring, dimensions) = collect(corners)?;
         ring.push(ring[0]);
         Ok(Self {

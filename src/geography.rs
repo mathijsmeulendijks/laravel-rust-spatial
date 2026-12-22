@@ -1,7 +1,7 @@
 use std::ops::Deref;
 
-use crate::column::{column, hex, read};
-use crate::{Geometry, GeometryType};
+use crate::column::{column, read};
+use crate::{Geometry, GeometryType, driver};
 
 /// The SRID that PostGIS gives a geography without one.
 const WGS84: i32 = 4326;
@@ -12,7 +12,7 @@ const WGS84: i32 = 4326;
 /// for a `geography`. The geometry's own methods work through `Deref`.
 ///
 /// ```
-/// use laravel_rust_postgis::{Geography, GeometryType, Point};
+/// use laravel_rust_spatial::{Geography, GeometryType, Point};
 ///
 /// let amsterdam = Geography::new(Point::new(4.9, 52.37));
 /// assert_eq!(amsterdam.srid(), 4326);
@@ -56,6 +56,6 @@ impl<T: GeometryType> From<T> for Geography<T> {
 column!(
     @[T: GeometryType] Geography<T>,
     value => "{value}::geography",
-    |geography| hex(&geography.0.to_ewkb()),
+    |geography| driver::encode(&geography.0),
     |column| read(column).map(Self::new)
 );

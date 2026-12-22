@@ -14,7 +14,7 @@ functions! {
     mem_union(geometry) = "st_memunion({geometry})";
     /// The rows' geometries in one collection, as they are, which is much faster than
     /// [`union_agg`].
-    collect_agg(geometry) = "st_collect({geometry})";
+    collect_agg(geometry) = "st_collect({geometry})" on [mysql];
     /// [`collect_agg`] with less memory and more time.
     mem_collect(geometry) = "st_memcollect({geometry})";
     /// The line through the rows' points, in the order of `order`, such as a track by time.
@@ -26,7 +26,9 @@ functions! {
     /// [`union_agg`]. Needs PostGIS 3.4.
     coverage_union(polygon) = "st_coverageunion({polygon})";
     /// The box around all rows. Read it as [`Bounds`](crate::Bounds). It has no SRID.
-    extent(geometry) = "st_extent({geometry})::geometry";
+    extent(geometry) = "st_extent({geometry})::geometry",
+        mysql = "st_envelope(st_collect(st_srid({geometry}, 0)))",
+        mariadb = "st_envelope(st_geomfromtext(concat('MULTIPOINT(', min(st_x(st_pointn(st_exteriorring(st_envelope({geometry})), 1))), ' ', min(st_y(st_pointn(st_exteriorring(st_envelope({geometry})), 1))), ',', max(st_x(st_pointn(st_exteriorring(st_envelope({geometry})), 3))), ' ', max(st_y(st_pointn(st_exteriorring(st_envelope({geometry})), 3))), ')')))";
     /// The box around all rows with Z coordinates. Read it as [`Bounds`](crate::Bounds).
     extent_3d(geometry) = "st_3dextent({geometry})::geometry";
     /// The groups of rows whose geometries touch, as a [`GeometryArray`](crate::GeometryArray).

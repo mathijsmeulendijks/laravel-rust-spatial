@@ -4,13 +4,15 @@ use super::*;
 
 functions! {
     /// Well-known text.
-    as_text(geometry) = "st_astext({geometry})";
+    as_text(geometry) = "st_astext({geometry})" on [mariadb],
+        mysql = "st_astext({geometry}, 'axis-order=long-lat')";
     /// Well-known text with at most `digits` decimals.
     as_text_with_digits(geometry, digits) = "st_astext({geometry}, {digits}::int4)";
     /// Well-known text with the SRID.
     as_ewkt(geometry) = "st_asewkt({geometry})";
     /// Well-known binary.
-    as_binary(geometry) = "st_asbinary({geometry})";
+    as_binary(geometry) = "st_asbinary({geometry})" on [mariadb],
+        mysql = "st_asbinary({geometry}, 'axis-order=long-lat')";
     /// Well-known binary with the SRID.
     as_ewkb(geometry) = "st_asewkb({geometry})";
     /// Well-known binary with the SRID, as hexadecimal text.
@@ -18,9 +20,13 @@ functions! {
     /// Tiny well-known binary, rounded to `digits` decimals.
     as_twkb(geometry, digits) = "st_astwkb({geometry}, {digits}::int4)";
     /// GeoJSON text of the geometry.
-    as_geojson(geometry) = "st_asgeojson({geometry})";
+    as_geojson(geometry) = "st_asgeojson({geometry})",
+        mysql = "cast(if(st_srid({geometry}) in (0, 4326), st_asgeojson({geometry}, 9), json_insert(st_asgeojson({geometry}, 9), '$.crs', json_object('type', 'name', 'properties', json_object('name', concat('EPSG:', st_srid({geometry})))))) as char)",
+        mariadb = "cast(if(st_srid({geometry}) in (0, 4326), st_asgeojson({geometry}, 9), json_insert(st_asgeojson({geometry}, 9), '$.crs', json_object('type', 'name', 'properties', json_object('name', concat('EPSG:', st_srid({geometry})))))) as char)";
     /// GeoJSON text with at most `digits` decimals, which makes a response much smaller.
-    as_geojson_with_digits(geometry, digits) = "st_asgeojson({geometry}, {digits}::int4)";
+    as_geojson_with_digits(geometry, digits) = "st_asgeojson({geometry}, {digits}::int4)",
+        mysql = "cast(if(st_srid({geometry}) in (0, 4326), st_asgeojson({geometry}, {digits}), json_insert(st_asgeojson({geometry}, {digits}), '$.crs', json_object('type', 'name', 'properties', json_object('name', concat('EPSG:', st_srid({geometry})))))) as char)",
+        mariadb = "cast(if(st_srid({geometry}) in (0, 4326), st_asgeojson({geometry}, {digits}), json_insert(st_asgeojson({geometry}, {digits}), '$.crs', json_object('type', 'name', 'properties', json_object('name', concat('EPSG:', st_srid({geometry})))))) as char)";
     /// The text of a GeoJSON feature: `row` with the geometry column `geometry_name`, and its other
     /// columns as properties. Pass a row as `db::raw!("places")`, where `places` is the table.
     as_geojson_feature(row, geometry_name) = "st_asgeojson({row}, {geometry_name}::text)";
@@ -41,7 +47,8 @@ functions! {
     /// The GeoHash of the geometry.
     geohash(geometry) = "st_geohash({geometry})";
     /// The GeoHash of the geometry with `length` characters, to group nearby points.
-    geohash_with_length(geometry, length) = "st_geohash({geometry}, {length}::int4)";
+    geohash_with_length(geometry, length) = "st_geohash({geometry}, {length}::int4)",
+        mysql = "st_geohash({geometry}, {length})";
 
     /// The geometry in the coordinates of a map tile with the bounds `tile`, as [`as_mvt`] needs it.
     as_mvt_geom(geometry, tile) = "st_asmvtgeom({geometry}, {tile}::box2d)";

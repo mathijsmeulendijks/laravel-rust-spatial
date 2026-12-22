@@ -6,7 +6,7 @@ use super::{
     Triangle, wrong_shape,
 };
 use crate::codec::{Root, Tree};
-use crate::{Dimensions, PostgisError};
+use crate::{Dimensions, SpatialError};
 
 macro_rules! any {
     ($(#[$doc:meta])* $name:ident, $expected:literal, [$($kind:ident),+ $(,)?]) => {
@@ -21,7 +21,7 @@ macro_rules! any {
                 match self { $(Self::$kind(inner) => inner.tree(),)+ }
             }
 
-            fn from_root(root: Root<'static>) -> Result<Self, PostgisError> {
+            fn from_root(root: Root<'static>) -> Result<Self, SpatialError> {
                 match root.tree.kind {
                     $(GeometryKind::$kind => $kind::from_root(root).map(Self::$kind),)+
                     #[allow(unreachable_patterns, reason = "a type that holds every kind has none left")]
@@ -58,9 +58,9 @@ macro_rules! any {
             }
 
             impl TryFrom<$name> for $kind {
-                type Error = PostgisError;
+                type Error = SpatialError;
 
-                fn try_from(any: $name) -> Result<Self, PostgisError> {
+                fn try_from(any: $name) -> Result<Self, SpatialError> {
                     match any {
                         $name::$kind(inner) => Ok(inner),
                         #[allow(unreachable_patterns, reason = "a type of one kind has none left")]
@@ -77,7 +77,7 @@ any! {
     /// that can return several, such as an intersection.
     ///
     /// ```
-    /// use laravel_rust_postgis::{Geometry, GeometryType, Point};
+    /// use laravel_rust_spatial::{Geometry, GeometryType, Point};
     ///
     /// let geometry = Geometry::from_wkt("POINT (1 2)")?;
     /// match &geometry {
@@ -85,7 +85,7 @@ any! {
     ///     other => panic!("expected a point, not a {}", other.kind()),
     /// }
     /// let point = Point::try_from(geometry)?;
-    /// # Ok::<_, laravel_rust_postgis::PostgisError>(())
+    /// # Ok::<_, laravel_rust_spatial::SpatialError>(())
     /// ```
     Geometry, "a geometry", [
         Point, LineString, Polygon, MultiPoint, MultiLineString, MultiPolygon, GeometryCollection, CircularString,

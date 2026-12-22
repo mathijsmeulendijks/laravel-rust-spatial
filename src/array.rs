@@ -3,7 +3,7 @@ use laravel::db::RawColumn;
 
 use crate::codec::wkb::Reader;
 use crate::column::{column, hex};
-use crate::{Geometry, GeometryType, PostgisError};
+use crate::{Geometry, GeometryType, SpatialError, driver};
 
 /// A `geometry[]`, such as the clusters that [`st::cluster_within`](crate::st::cluster_within)
 /// returns.
@@ -20,9 +20,11 @@ column!(
     GeometryArray,
     value => "{value}::geometry[]",
     |array| {
-        let geometries: Vec<String> = array.0.iter().map(|geometry| hex(&geometry.to_ewkb())).collect();
-        // Geometries are the rare type whose arrays use a colon...
-        format!("{{{}}}", geometries.join(":"))
+        driver::postgres_only("arrays of geometries", || {
+            let geometries: Vec<String> = array.0.iter().map(|geometry| hex(&geometry.to_ewkb())).collect();
+            // Geometries are the rare type whose arrays use a colon...
+            format!("{{{}}}", geometries.join(":"))
+        })
     },
     Self::read
 );
@@ -30,7 +32,7 @@ column!(
 impl GeometryArray {
     fn read(column: &RawColumn<'_>) -> Result<Self> {
         if column.type_name != "_geometry" {
-            return Err(PostgisError::UnexpectedColumn(column.type_name.to_owned()).into());
+            return Err(SpatialError::UnexpectedColumn(column.type_name.to_owned()).into());
         }
         let mut reader = Reader {
             bytes: column.bytes,
@@ -47,11 +49,11 @@ impl GeometryArray {
         let mut geometries = Vec::new();
         for _ in 0..count {
             let length =
-                usize::try_from(reader.i32()?).map_err(|_| PostgisError::InvalidWkb("the array has a NULL"))?;
+                usize::try_from(reader.i32()?).map_err(|_| SpatialError::InvalidWkb("the array has a NULL"))?;
             let (geometry, rest) = reader
                 .bytes
                 .split_at_checked(length)
-                .ok_or(PostgisError::InvalidWkb("it ends too early"))?;
+                .ok_or(SpatialError::InvalidWkb("it ends too early"))?;
             geometries.push(Geometry::from_ewkb(geometry)?);
             reader.bytes = rest;
         }

@@ -1,4 +1,7 @@
-//! PostGIS's functions and operators for the query builder.
+//! PostGIS's functions and operators for the query builder, and those that MySQL and MariaDB share.
+//!
+//! Each function's documentation shows its SQL on every database that has it. On the others, the
+//! query returns an error instead of running.
 //!
 //! Each function is named after the one in PostGIS without its `ST_`, and takes model columns,
 //! [`col`](laravel::db::col), geometries, numbers, other functions, and subqueries. A function
@@ -8,7 +11,7 @@
 //!
 //! ```
 //! use laravel::db::{self, col};
-//! use laravel_rust_postgis::{Distance, Geography, Point, st};
+//! use laravel_rust_spatial::{Distance, Geography, Point, st};
 //!
 //! let here = Geography::new(Point::lon_lat(4.9, 52.37));
 //!
@@ -30,32 +33,72 @@
 
 use laravel::db::{self, Condition, Expr};
 
-/// Declares functions that return an [`Expr`], or a [`Condition`] after `->`.
+/// Declares functions that return an [`Expr`], or a [`Condition`] after `->`. The SQL is PostgreSQL's.
+/// `on [mysql, mariadb]` uses it there too, and `, mysql = ".."` gives a database its own. On the
+/// others, the query returns an error.
 macro_rules! functions {
-    (@returns $returns:ty) => { $returns };
-    (@returns) => { Expr };
-    ($($(#[$doc:meta])* $name:ident($($argument:ident),*) $(-> $returns:ident)? = $sql:literal;)+) => {
+    ($(
+        $(#[$doc:meta])+
+        $name:ident($($argument:ident),*) $(-> $returns:ident)? = $sql:literal
+            $(on [$($same:ident),+])? $(, $driver:ident = $own:literal)*;
+    )+) => {
         $(
-            $(#[$doc])*
+            $(#[$doc])+
             #[doc = ""]
-            #[doc = concat!("SQL: `", $sql, "`")]
+            #[doc = concat!("PostgreSQL: `", $sql, "`")]
+            $($(
+                #[doc = ""]
+                #[doc = concat!($crate::st::functions!(@name $same), ": the same")]
+            )+)?
+            $(
+                #[doc = ""]
+                #[doc = concat!($crate::st::functions!(@name $driver), ": `", $own, "`")]
+            )*
             #[must_use]
-            pub fn $name($($argument: impl Argument),*) -> functions!(@returns $($returns)?) {
+            pub fn $name($($argument: impl Argument),*) -> $crate::st::functions!(@returns $($returns)?) {
                 $(let $argument = $argument.into_argument();)*
-                db::raw!($sql).into()
+                match $crate::driver::current() {
+                    ::laravel::db::Driver::Postgres => db::raw!($sql).into(),
+                    $($($crate::st::functions!(@driver $same) => db::raw!($sql).into(),)+)?
+                    $($crate::st::functions!(@driver $driver) => db::raw!($own).into(),)*
+                    other => $crate::driver::unsupported(stringify!($name), other).into(),
+                }
             }
         )+
 
         #[cfg(test)]
-        pub(crate) const TEMPLATES: &[(&str, &str)] = &[$((stringify!($name), $sql)),+];
+        pub(crate) const TEMPLATES: &[$crate::st::Template] = &[$($crate::st::Template {
+            name: stringify!($name),
+            postgres: $sql,
+            others: &[
+                $($(($crate::st::functions!(@driver $same), $sql),)+)?
+                $(($crate::st::functions!(@driver $driver), $own),)*
+            ],
+        }),+];
     };
+    (@returns) => { Expr };
+    (@returns $returns:ident) => { $returns };
+    (@name mysql) => { "MySQL" };
+    (@name mariadb) => { "MariaDB" };
+    (@driver mysql) => { ::laravel::db::Driver::MySql };
+    (@driver mariadb) => { ::laravel::db::Driver::MariaDb };
 }
 pub(crate) use functions;
+
+/// The SQL of a function, for the tests.
+#[cfg(test)]
+pub(crate) struct Template {
+    pub(crate) name: &'static str,
+    pub(crate) postgres: &'static str,
+    pub(crate) others: &'static [(db::Driver, &'static str)],
+}
 
 mod access;
 mod aggregate;
 mod argument;
 mod construct;
+#[cfg(test)]
+mod database_tests;
 mod export;
 mod linear;
 mod measurement;
@@ -81,7 +124,7 @@ pub use transform::*;
 ///
 /// ```
 /// use laravel::db;
-/// use laravel_rust_postgis::{Geography, Point, st};
+/// use laravel_rust_spatial::{Geography, Point, st};
 ///
 /// let here = st::value(Geography::new(Point::lon_lat(4.9, 52.37)));
 /// let there = st::value(Geography::new(Point::lon_lat(4.91, 52.37)));

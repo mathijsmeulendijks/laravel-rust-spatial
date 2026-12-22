@@ -4,14 +4,20 @@ use super::*;
 
 functions! {
     /// The value as a `geometry`, such as a geography that a function doesn't take.
-    geometry(value) = "{value}::geometry";
+    geometry(value) = "{value}::geometry",
+        mysql = "{value}",
+        mariadb = "{value}";
     /// The value as a `geography`, to measure in meters. Its coordinates must be in degrees.
-    geography(value) = "{value}::geography";
+    geography(value) = "{value}::geography", mysql = "if(st_srid({value}) = 0, st_srid({value}, 4326), {value})", mariadb = "if(st_srid({value}) = 0, st_geomfromwkb(st_asbinary({value}), 4326), {value})";
 
     /// A point with X and Y.
-    point(x, y) = "st_point({x}::float8, {y}::float8)";
+    point(x, y) = "st_point({x}::float8, {y}::float8)",
+        mysql = "point({x}, {y})",
+        mariadb = "point({x}, {y})";
     /// A point with X and Y in a coordinate system.
-    point_with_srid(x, y, srid) = "st_point({x}::float8, {y}::float8, {srid}::int4)";
+    point_with_srid(x, y, srid) = "st_point({x}::float8, {y}::float8, {srid}::int4)",
+        mysql = "st_srid(point({x}, {y}), {srid})",
+        mariadb = "st_geomfromwkb(st_asbinary(point({x}, {y})), {srid})";
     /// A point with X, Y, and Z in a coordinate system.
     point_z(x, y, z, srid) = "st_pointz({x}::float8, {y}::float8, {z}::float8, {srid}::int4)";
     /// A point with X, Y, and a measure in a coordinate system.
@@ -27,7 +33,9 @@ functions! {
     polygon(ring, srid) = "st_polygon({ring}, {srid}::int4)";
     /// The rectangle between two corners.
     make_envelope(min_x, min_y, max_x, max_y, srid) =
-        "st_makeenvelope({min_x}::float8, {min_y}::float8, {max_x}::float8, {max_y}::float8, {srid}::int4)";
+        "st_makeenvelope({min_x}::float8, {min_y}::float8, {max_x}::float8, {max_y}::float8, {srid}::int4)",
+        mysql = "st_srid(st_envelope(linestring(point({min_x}, {min_y}), point({max_x}, {max_y}))), {srid})",
+        mariadb = "st_geomfromwkb(st_asbinary(st_envelope(linestring(point({min_x}, {min_y}), point({max_x}, {max_y})))), {srid})";
     /// The box between two points.
     make_box_2d(low, high) = "st_makebox2d({low}, {high})::geometry";
     /// The box between two points with Z coordinates.
@@ -51,19 +59,23 @@ functions! {
     /// The geometry in well-known text, with or without an SRID.
     geom_from_ewkt(text) = "st_geomfromewkt({text}::text)";
     /// The geometry in well-known text, in a coordinate system.
-    geom_from_text(text, srid) = "st_geomfromtext({text}::text, {srid}::int4)";
+    geom_from_text(text, srid) = "st_geomfromtext({text}::text, {srid}::int4)",
+        mysql = "st_geomfromtext({text}, {srid}, 'axis-order=long-lat')",
+        mariadb = "st_geomfromtext({text}, {srid})";
     /// The geography in well-known text.
     geog_from_text(text) = "st_geogfromtext({text}::text)";
     /// The geometry in PostGIS's extended well-known binary.
     geom_from_ewkb(bytes) = "st_geomfromewkb({bytes}::bytea)";
     /// The geometry in well-known binary, in a coordinate system.
-    geom_from_wkb(bytes, srid) = "st_geomfromwkb({bytes}::bytea, {srid}::int4)";
+    geom_from_wkb(bytes, srid) = "st_geomfromwkb({bytes}::bytea, {srid}::int4)",
+        mysql = "st_geomfromwkb({bytes}, {srid}, 'axis-order=long-lat')",
+        mariadb = "st_geomfromwkb(cast({bytes} as binary), {srid})";
     /// The geography in well-known binary.
     geog_from_wkb(bytes) = "st_geogfromwkb({bytes}::bytea)";
     /// The geometry in tiny well-known binary.
     geom_from_twkb(bytes) = "st_geomfromtwkb({bytes}::bytea)";
     /// The geometry in GeoJSON text.
-    geom_from_geojson(text) = "st_geomfromgeojson({text}::text)";
+    geom_from_geojson(text) = "st_geomfromgeojson({text}::text)", mysql = "st_geomfromgeojson({text})", mariadb = "st_geomfromwkb(st_asbinary(st_geomfromgeojson({text})), ifnull(nullif(cast(substring_index(json_value({text}, '$.crs.properties.name'), ':', -1) as unsigned), 0), 4326))";
     /// The geometry in GML text.
     geom_from_gml(text) = "st_geomfromgml({text}::text)";
     /// The geometry in KML text.
@@ -73,7 +85,7 @@ functions! {
     /// The rectangle of a GeoHash.
     geom_from_geohash(hash) = "st_geomfromgeohash({hash}::text)";
     /// The middle of a GeoHash's rectangle.
-    point_from_geohash(hash) = "st_pointfromgeohash({hash}::text)";
+    point_from_geohash(hash) = "st_pointfromgeohash({hash}::text)", mysql = "st_pointfromgeohash({hash}, 0)";
     /// The line in Google's encoded polyline format.
     line_from_encoded_polyline(text) = "st_linefromencodedpolyline({text}::text)";
     /// The polygon that a multi-line in well-known text encloses.

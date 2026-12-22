@@ -4,7 +4,7 @@ use geo_types as geo;
 
 use crate::{
     Coord, Geometry, GeometryCollection, GeometryKind, GeometryType, LineString, MultiLineString, MultiPoint,
-    MultiPolygon, Point, Polygon, PostgisError,
+    MultiPolygon, Point, Polygon, SpatialError,
 };
 
 impl From<geo::Coord<f64>> for Coord {
@@ -27,21 +27,21 @@ impl From<geo::Point<f64>> for Point {
 
 /// Fails for an empty point.
 impl TryFrom<Point> for geo::Point<f64> {
-    type Error = PostgisError;
+    type Error = SpatialError;
 
-    fn try_from(point: Point) -> Result<Self, PostgisError> {
+    fn try_from(point: Point) -> Result<Self, SpatialError> {
         let coord = point
             .coord()
-            .ok_or(PostgisError::InvalidShape(GeometryKind::Point, "it's empty"))?;
+            .ok_or(SpatialError::InvalidShape(GeometryKind::Point, "it's empty"))?;
         Ok(Self(coord.into()))
     }
 }
 
 /// Fails for a line with one position.
 impl TryFrom<geo::LineString<f64>> for LineString {
-    type Error = PostgisError;
+    type Error = SpatialError;
 
-    fn try_from(line: geo::LineString<f64>) -> Result<Self, PostgisError> {
+    fn try_from(line: geo::LineString<f64>) -> Result<Self, SpatialError> {
         Self::new(line.0)
     }
 }
@@ -54,9 +54,9 @@ impl From<LineString> for geo::LineString<f64> {
 
 /// Fails for a ring with fewer than four positions.
 impl TryFrom<geo::Polygon<f64>> for Polygon {
-    type Error = PostgisError;
+    type Error = SpatialError;
 
-    fn try_from(polygon: geo::Polygon<f64>) -> Result<Self, PostgisError> {
+    fn try_from(polygon: geo::Polygon<f64>) -> Result<Self, SpatialError> {
         let (exterior, holes) = polygon.into_inner();
         if exterior.0.is_empty() {
             return Ok(Self::default());
@@ -81,10 +81,10 @@ macro_rules! multi {
     ($($name:ident($part:ident)),+) => { $(
         #[allow(clippy::needless_question_mark, reason = "some parts can't fail, and `?` converts their error")]
         impl TryFrom<geo::$name<f64>> for $name {
-            type Error = PostgisError;
+            type Error = SpatialError;
 
-            fn try_from(geometry: geo::$name<f64>) -> Result<Self, PostgisError> {
-                let parts: Result<Vec<$part>, PostgisError> =
+            fn try_from(geometry: geo::$name<f64>) -> Result<Self, SpatialError> {
+                let parts: Result<Vec<$part>, SpatialError> =
                     geometry.0.into_iter().map(|part| Ok($part::try_from(part)?)).collect();
                 Self::new(parts?)
             }
@@ -92,10 +92,10 @@ macro_rules! multi {
 
         #[allow(clippy::needless_question_mark, reason = "some parts can't fail, and `?` converts their error")]
         impl TryFrom<$name> for geo::$name<f64> {
-            type Error = PostgisError;
+            type Error = SpatialError;
 
-            fn try_from(geometry: $name) -> Result<Self, PostgisError> {
-                let parts: Result<Vec<_>, PostgisError> =
+            fn try_from(geometry: $name) -> Result<Self, SpatialError> {
+                let parts: Result<Vec<_>, SpatialError> =
                     geometry.into_iter().map(|part| Ok(geo::$part::try_from(part)?)).collect();
                 Ok(Self(parts?))
             }
@@ -112,9 +112,9 @@ multi!(
 
 /// Rectangles, triangles, and single lines become polygons and line strings.
 impl TryFrom<geo::Geometry<f64>> for Geometry {
-    type Error = PostgisError;
+    type Error = SpatialError;
 
-    fn try_from(geometry: geo::Geometry<f64>) -> Result<Self, PostgisError> {
+    fn try_from(geometry: geo::Geometry<f64>) -> Result<Self, SpatialError> {
         Ok(match geometry {
             geo::Geometry::Point(point) => Point::from(point).into(),
             geo::Geometry::Line(line) => LineString::new([line.start, line.end])?.into(),
@@ -132,9 +132,9 @@ impl TryFrom<geo::Geometry<f64>> for Geometry {
 
 /// Fails for a kind that `geo-types` doesn't have, such as a curve.
 impl TryFrom<Geometry> for geo::Geometry<f64> {
-    type Error = PostgisError;
+    type Error = SpatialError;
 
-    fn try_from(geometry: Geometry) -> Result<Self, PostgisError> {
+    fn try_from(geometry: Geometry) -> Result<Self, SpatialError> {
         Ok(match geometry {
             Geometry::Point(point) => Self::Point(point.try_into()?),
             Geometry::LineString(line) => Self::LineString(line.into()),
@@ -144,7 +144,7 @@ impl TryFrom<Geometry> for geo::Geometry<f64> {
             Geometry::MultiPolygon(polygons) => Self::MultiPolygon(polygons.try_into()?),
             Geometry::GeometryCollection(collection) => Self::GeometryCollection(collection.try_into()?),
             other => {
-                return Err(PostgisError::UnexpectedKind {
+                return Err(SpatialError::UnexpectedKind {
                     expected: "a kind that `geo-types` has",
                     actual: other.kind(),
                 });

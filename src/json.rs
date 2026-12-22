@@ -10,13 +10,13 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::{
     CircularString, CompoundCurve, Curve, CurvePolygon, CurveSegment, Geography, Geometry, GeometryCollection,
     GeometryType, LineString, MultiCurve, MultiLineString, MultiPoint, MultiPolygon, MultiSurface, Point, Polygon,
-    PolyhedralSurface, PostgisError, Surface, Tin, Triangle,
+    PolyhedralSurface, SpatialError, Surface, Tin, Triangle,
 };
 
 fn write<T: GeometryType, S: Serializer>(geometry: &T, serializer: S) -> Result<S::Ok, S::Error> {
     match geometry.to_geojson() {
         Ok(json) => json.serialize(serializer),
-        Err(PostgisError::CurveInGeoJson(_)) => serializer.serialize_str(&geometry.to_ewkt()),
+        Err(SpatialError::CurveInGeoJson(_)) => serializer.serialize_str(&geometry.to_ewkt()),
         Err(error) => Err(S::Error::custom(error)),
     }
 }

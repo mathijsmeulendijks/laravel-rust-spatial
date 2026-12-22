@@ -4,7 +4,7 @@
 //!
 //! ```
 //! use laravel::db::{self, col};
-//! use laravel_rust_postgis::{Point, raster};
+//! use laravel_rust_spatial::{Point, raster};
 //!
 //! let here = Point::new(5.0, 7.0);
 //! let heights = db::table("elevations")
@@ -17,10 +17,10 @@
 
 use laravel::db::{self, Condition, Expr, SqlSafeStr};
 
-use crate::PostgisError;
 use crate::codec::wkb::Reader;
 use crate::column::{column, hex};
 use crate::st::{Argument, functions};
+use crate::{SpatialError, driver};
 
 /// The number that each cell of a band holds.
 #[derive(Clone, Debug, PartialEq)]
@@ -154,15 +154,15 @@ impl Pixels {
         }
     }
 
-    fn read(reader: &mut Reader<'_>, code: u8, count: usize) -> Result<Self, PostgisError> {
+    fn read(reader: &mut Reader<'_>, code: u8, count: usize) -> Result<Self, SpatialError> {
         /// Checks the size before anything allocates room for it.
         fn cells<'a, T>(
             reader: &mut Reader<'a>,
             count: usize,
-            next: impl Fn(&mut Reader<'a>) -> Result<T, PostgisError>,
-        ) -> Result<Vec<T>, PostgisError> {
+            next: impl Fn(&mut Reader<'a>) -> Result<T, SpatialError>,
+        ) -> Result<Vec<T>, SpatialError> {
             if count > reader.bytes.len() / size_of::<T>() {
-                return Err(PostgisError::InvalidRaster("it ends too early"));
+                return Err(SpatialError::InvalidRaster("it ends too early"));
             }
             (0..count).map(|_| next(reader)).collect()
         }
@@ -179,7 +179,7 @@ impl Pixels {
             8 => Self::U32(cells(reader, count, Reader::u32)?),
             10 => Self::F32(cells(reader, count, Reader::f32)?),
             11 => Self::F64(cells(reader, count, Reader::f64)?),
-            _ => return Err(PostgisError::InvalidRaster("unknown kind of pixels")),
+            _ => return Err(SpatialError::InvalidRaster("unknown kind of pixels")),
         })
     }
 }
@@ -215,7 +215,7 @@ pub struct Placement {
 /// A grid of cells with one or more bands.
 ///
 /// ```
-/// use laravel_rust_postgis::raster::{Band, Pixels, Placement, Raster};
+/// use laravel_rust_spatial::raster::{Band, Pixels, Placement, Raster};
 ///
 /// let placement = Placement {
 ///     upper_left_x: 0.0,
@@ -231,7 +231,7 @@ pub struct Placement {
 ///
 /// assert_eq!(raster.value(0, 1, 0), Some(2.5));
 /// assert_eq!(raster.value(0, 1, 1), None);
-/// # Ok::<_, laravel_rust_postgis::PostgisError>(())
+/// # Ok::<_, laravel_rust_spatial::SpatialError>(())
 /// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct Raster {
@@ -251,24 +251,24 @@ impl Raster {
     ///
     /// Returns an error when a band has another number of cells, or when its kind can't hold a cell's
     /// value or the value that marks a cell without data.
-    pub fn new(width: u16, height: u16, placement: Placement, mut bands: Vec<Band>) -> Result<Self, PostgisError> {
+    pub fn new(width: u16, height: u16, placement: Placement, mut bands: Vec<Band>) -> Result<Self, SpatialError> {
         let cells = usize::from(width) * usize::from(height);
         if bands.iter().any(|band| band.pixels.len() != cells) {
-            return Err(PostgisError::InvalidRaster(
+            return Err(SpatialError::InvalidRaster(
                 "each band needs a cell for every column and row",
             ));
         }
         if bands.len() > usize::from(u16::MAX) {
-            return Err(PostgisError::InvalidRaster("it has too many bands"));
+            return Err(SpatialError::InvalidRaster("it has too many bands"));
         }
         for Band { nodata, pixels } in &mut bands {
             if let Pixels::Bit1(cells) | Pixels::Bit2(cells) | Pixels::Bit4(cells) = &*pixels
                 && cells.iter().any(|cell| *cell > pixels.highest())
             {
-                return Err(PostgisError::InvalidRaster("a cell is too high for its kind of pixels"));
+                return Err(SpatialError::InvalidRaster("a cell is too high for its kind of pixels"));
             }
             if let Some(value) = nodata {
-                *value = pixels.held(*value).ok_or(PostgisError::InvalidRaster(
+                *value = pixels.held(*value).ok_or(SpatialError::InvalidRaster(
                     "the kind of pixels can't hold the value for no data",
                 ))?;
             }
@@ -359,15 +359,15 @@ impl Raster {
     ///
     /// Returns an error when the bytes aren't valid, or when a band's cells are in a file outside
     /// the database.
-    pub fn from_wkb(bytes: &[u8]) -> Result<Self, PostgisError> {
+    pub fn from_wkb(bytes: &[u8]) -> Result<Self, SpatialError> {
         let mut reader = Reader { bytes, little: true };
         reader.little = match reader.u8()? {
             0 => false,
             1 => true,
-            _ => return Err(PostgisError::InvalidRaster("the byte order must be 0 or 1")),
+            _ => return Err(SpatialError::InvalidRaster("the byte order must be 0 or 1")),
         };
         if reader.u16()? != 0 {
-            return Err(PostgisError::InvalidRaster("unknown version"));
+            return Err(SpatialError::InvalidRaster("unknown version"));
         }
         let band_count = reader.u16()?;
         let (scale_x, scale_y) = (reader.f64()?, reader.f64()?);
@@ -381,7 +381,7 @@ impl Raster {
         for _ in 0..band_count {
             let header = reader.u8()?;
             if header & IS_OFFLINE != 0 {
-                return Err(PostgisError::InvalidRaster("a band is in a file outside the database"));
+                return Err(SpatialError::InvalidRaster("a band is in a file outside the database"));
             }
             let code = header & 0b1111;
             let nodata = Pixels::read(&mut reader, code, 1)?.get(0);
@@ -391,7 +391,7 @@ impl Raster {
             });
         }
         if !reader.bytes.is_empty() {
-            return Err(PostgisError::InvalidRaster("there are bytes after the raster"));
+            return Err(SpatialError::InvalidRaster("there are bytes after the raster"));
         }
 
         let placement = Placement {
@@ -411,10 +411,10 @@ impl Raster {
 column!(
     Raster,
     value => "{value}::raster",
-    |raster| hex(&raster.to_wkb()),
+    |raster| driver::postgres_only("rasters", || hex(&raster.to_wkb())),
     |column| match column.type_name {
         "bytea" => Ok(Self::from_wkb(column.bytes)?),
-        other => Err(PostgisError::UnexpectedColumn(other.to_owned()).into()),
+        other => Err(SpatialError::UnexpectedColumn(other.to_owned()).into()),
     }
 );
 

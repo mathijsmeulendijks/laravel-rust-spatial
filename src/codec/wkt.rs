@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use super::{MAX_DEPTH, Node, Root, Tree};
-use crate::{Coord, Dimensions, GeometryKind, PostgisError};
+use crate::{Coord, Dimensions, GeometryKind, SpatialError};
 
 pub(crate) fn write(root: &Root<'_>, with_srid: bool) -> String {
     let mut out = String::new();
@@ -62,7 +62,7 @@ fn write_coord(out: &mut String, coord: &Coord) {
     }
 }
 
-pub(crate) fn read(text: &str) -> Result<Root<'static>, PostgisError> {
+pub(crate) fn read(text: &str) -> Result<Root<'static>, SpatialError> {
     let mut parser = Parser {
         text,
         position: 0,
@@ -90,8 +90,8 @@ struct Parser<'a> {
 }
 
 impl Parser<'_> {
-    fn error(&self, reason: &'static str) -> PostgisError {
-        PostgisError::InvalidWkt {
+    fn error(&self, reason: &'static str) -> SpatialError {
+        SpatialError::InvalidWkt {
             position: self.position,
             reason,
         }
@@ -114,7 +114,7 @@ impl Parser<'_> {
         found
     }
 
-    fn expect(&mut self, symbol: char, reason: &'static str) -> Result<(), PostgisError> {
+    fn expect(&mut self, symbol: char, reason: &'static str) -> Result<(), SpatialError> {
         if self.take(symbol) {
             Ok(())
         } else {
@@ -140,7 +140,7 @@ impl Parser<'_> {
         found
     }
 
-    fn srid(&mut self) -> Result<i32, PostgisError> {
+    fn srid(&mut self) -> Result<i32, SpatialError> {
         if !self.take_word("SRID") {
             return Ok(0);
         }
@@ -158,9 +158,9 @@ impl Parser<'_> {
         Ok(i32::max(srid, 0))
     }
 
-    fn set_dimensions(&mut self, dimensions: Dimensions) -> Result<(), PostgisError> {
+    fn set_dimensions(&mut self, dimensions: Dimensions) -> Result<(), SpatialError> {
         match self.dimensions {
-            Some(known) if known != dimensions => Err(PostgisError::MixedDimensions(known, dimensions)),
+            Some(known) if known != dimensions => Err(SpatialError::MixedDimensions(known, dimensions)),
             _ => {
                 self.dimensions = Some(dimensions);
                 Ok(())
@@ -168,7 +168,7 @@ impl Parser<'_> {
         }
     }
 
-    fn named(&mut self, depth: usize) -> Result<Tree<'static>, PostgisError> {
+    fn named(&mut self, depth: usize) -> Result<Tree<'static>, SpatialError> {
         if depth > MAX_DEPTH {
             return Err(self.error("collections nest too deep"));
         }
@@ -200,7 +200,7 @@ impl Parser<'_> {
         self.body(kind, depth)
     }
 
-    fn body(&mut self, kind: GeometryKind, depth: usize) -> Result<Tree<'static>, PostgisError> {
+    fn body(&mut self, kind: GeometryKind, depth: usize) -> Result<Tree<'static>, SpatialError> {
         let node = match kind {
             GeometryKind::Point => {
                 let coords = self.list(Self::coord)?;
@@ -219,7 +219,7 @@ impl Parser<'_> {
         Ok(Tree { kind, node })
     }
 
-    fn part(&mut self, parent: GeometryKind, depth: usize) -> Result<Tree<'static>, PostgisError> {
+    fn part(&mut self, parent: GeometryKind, depth: usize) -> Result<Tree<'static>, SpatialError> {
         self.skip_space();
         let word = self.peek_word();
         if let Some(kind) = parent.default_part()
@@ -243,7 +243,7 @@ impl Parser<'_> {
         Ok(tree)
     }
 
-    fn list<T>(&mut self, mut item: impl FnMut(&mut Self) -> Result<T, PostgisError>) -> Result<Vec<T>, PostgisError> {
+    fn list<T>(&mut self, mut item: impl FnMut(&mut Self) -> Result<T, SpatialError>) -> Result<Vec<T>, SpatialError> {
         if self.take_word("EMPTY") {
             return Ok(Vec::new());
         }
@@ -256,7 +256,7 @@ impl Parser<'_> {
         Ok(items)
     }
 
-    fn coord(&mut self) -> Result<Coord, PostgisError> {
+    fn coord(&mut self) -> Result<Coord, SpatialError> {
         let mut ordinates = Vec::with_capacity(4);
         while let Some(ordinate) = self.number()? {
             ordinates.push(ordinate);
@@ -277,7 +277,7 @@ impl Parser<'_> {
         })
     }
 
-    fn number(&mut self) -> Result<Option<f64>, PostgisError> {
+    fn number(&mut self) -> Result<Option<f64>, SpatialError> {
         self.skip_space();
         let length = self
             .rest()

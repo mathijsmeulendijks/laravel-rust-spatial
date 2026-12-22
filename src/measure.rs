@@ -1,7 +1,7 @@
 //! Distances and areas with a unit.
 //!
 //! ```
-//! use laravel_rust_postgis::{Area, Distance};
+//! use laravel_rust_spatial::{Area, Distance};
 //!
 //! assert_eq!(Distance::kilometers(1.5).as_meters(), 1500.0);
 //! assert_eq!(Distance::miles(1.0), Distance::meters(1609.344));
@@ -192,7 +192,7 @@ impl Area {
     /// The area of a square with sides of this length, for a unit without its own constructor.
     ///
     /// ```
-    /// use laravel_rust_postgis::{Area, Distance};
+    /// use laravel_rust_spatial::{Area, Distance};
     ///
     /// let square_rod = Area::square(Distance::rods(1.0));
     ///

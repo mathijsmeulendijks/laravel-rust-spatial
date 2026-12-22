@@ -1,9 +1,9 @@
 //! Reading and writing without a database.
 
-use laravel_rust_postgis::raster::{Band, Pixels, Placement, Raster};
-use laravel_rust_postgis::{
+use laravel_rust_spatial::raster::{Band, Pixels, Placement, Raster};
+use laravel_rust_spatial::{
     Bounds, CompoundCurve, Coord, CurvePolygon, Dimensions, Geography, Geometry, GeometryCollection, GeometryKind,
-    GeometryType, LineString, MultiPoint, Point, Polygon, PostgisError, Triangle,
+    GeometryType, LineString, MultiPoint, Point, Polygon, SpatialError, Triangle,
 };
 use serde_json::json;
 
@@ -40,7 +40,7 @@ pub const EVERY_KIND: &[&str] = &[
 ];
 
 #[test]
-fn every_kind_survives_each_format() -> Result<(), PostgisError> {
+fn every_kind_survives_each_format() -> Result<(), SpatialError> {
     for text in EVERY_KIND {
         let geometry = Geometry::from_wkt(text)?.with_srid(28992);
 
@@ -107,7 +107,7 @@ fn broken_input_is_an_error_and_never_a_panic() {
 }
 
 #[test]
-fn extreme_numbers_stay_short_in_text() -> Result<(), PostgisError> {
+fn extreme_numbers_stay_short_in_text() -> Result<(), SpatialError> {
     let point = Point::new(-1e308, 5e-324);
 
     assert_eq!(point.to_wkt(), "POINT (-1e308 5e-324)");
@@ -120,7 +120,7 @@ fn extreme_numbers_stay_short_in_text() -> Result<(), PostgisError> {
 }
 
 #[test]
-fn text_is_read_in_every_common_spelling() -> Result<(), PostgisError> {
+fn text_is_read_in_every_common_spelling() -> Result<(), SpatialError> {
     let point = Point::from((1.0, 2.0, 3.0)).with_srid(4326);
     for text in [
         "SRID=4326;POINT Z (1 2 3)",
@@ -211,12 +211,12 @@ fn geometries_are_geojson_in_serde() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[test]
-fn constructors_refuse_what_postgis_refuses() -> Result<(), PostgisError> {
+fn constructors_refuse_what_postgis_refuses() -> Result<(), SpatialError> {
     let flat = LineString::new([(0.0, 0.0), (1.0, 1.0)])?;
     let mixed = LineString::new([Coord::new(0.0, 0.0), Coord::new(1.0, 1.0).with_m(2.0)]);
     assert_eq!(
         mixed,
-        Err(PostgisError::MixedDimensions(Dimensions::Xy, Dimensions::Xym))
+        Err(SpatialError::MixedDimensions(Dimensions::Xy, Dimensions::Xym))
     );
 
     let high = Geometry::from(Point::from((0.0, 0.0, 1.0)));
@@ -225,7 +225,7 @@ fn constructors_refuse_what_postgis_refuses() -> Result<(), PostgisError> {
         Point::new(0.0, 0.0).with_srid(4326),
         Point::new(1.0, 1.0).with_srid(28992),
     ];
-    assert_eq!(MultiPoint::new(srids), Err(PostgisError::MixedSrids(4326, 28992)));
+    assert_eq!(MultiPoint::new(srids), Err(SpatialError::MixedSrids(4326, 28992)));
 
     // Parts take the SRID of the others, also when it changes later...
     let points = MultiPoint::new([Point::new(0.0, 0.0), Point::new(1.0, 1.0).with_srid(4326)])?;
@@ -245,7 +245,7 @@ fn constructors_refuse_what_postgis_refuses() -> Result<(), PostgisError> {
 }
 
 #[test]
-fn constructors_check_the_shape() -> Result<(), PostgisError> {
+fn constructors_check_the_shape() -> Result<(), SpatialError> {
     let line = |coords: [(f64, f64); 2]| LineString::new(coords).unwrap();
     let apart = CompoundCurve::new([line([(0.0, 0.0), (1.0, 1.0)]), line([(5.0, 5.0), (6.0, 6.0)])]);
     assert_eq!(
@@ -259,7 +259,7 @@ fn constructors_check_the_shape() -> Result<(), PostgisError> {
     assert!(serde_json::from_value::<Polygon>(open).is_err());
     let odd = json!({ "type": "Point", "coordinates": [1, 2], "crs": { "properties": { "name": "EPSG:-5" } } });
     assert!(Point::from_geojson(&odd).is_err());
-    assert_eq!(Point::new(1.0, f64::NAN).to_geojson(), Err(PostgisError::NotFinite));
+    assert_eq!(Point::new(1.0, f64::NAN).to_geojson(), Err(SpatialError::NotFinite));
 
     // An empty part takes the others' dimensions, so the binary form reads back the same...
     let points = MultiPoint::new([Point::empty(), Point::from((1.0, 2.0, 3.0))])?;
@@ -278,7 +278,7 @@ fn constructors_check_the_shape() -> Result<(), PostgisError> {
 }
 
 #[test]
-fn rasters_only_take_values_that_their_pixels_hold() -> Result<(), PostgisError> {
+fn rasters_only_take_values_that_their_pixels_hold() -> Result<(), SpatialError> {
     let placement = Placement {
         upper_left_x: 0.0,
         upper_left_y: 0.0,
@@ -306,7 +306,7 @@ fn rasters_only_take_values_that_their_pixels_hold() -> Result<(), PostgisError>
 }
 
 #[test]
-fn bounds_cover_the_positions() -> Result<(), PostgisError> {
+fn bounds_cover_the_positions() -> Result<(), SpatialError> {
     let line = LineString::from_wkt("LINESTRING Z (0 5 1, 4 -1 3)")?;
     let bounds = line.bounds().unwrap();
     assert_eq!(bounds, Bounds::new(0.0, -1.0, 4.0, 5.0).with_z(1.0, 3.0));
@@ -325,7 +325,7 @@ fn bounds_cover_the_positions() -> Result<(), PostgisError> {
 
 #[cfg(feature = "geo-types")]
 #[test]
-fn geo_types_convert_both_ways() -> Result<(), PostgisError> {
+fn geo_types_convert_both_ways() -> Result<(), SpatialError> {
     for text in EVERY_KIND
         .iter()
         .take(11)

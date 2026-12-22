@@ -1,8 +1,9 @@
-# PostGIS for Laravel Rust
+# Spatial data for Laravel Rust
 
-Store points, lines, areas, and rasters in [PostGIS](https://postgis.net) columns, and query them with [Laravel Rust](https://github.com/laravel/rust-framework)'s models and query builder.
+Store points, lines, and areas in PostgreSQL with [PostGIS](https://postgis.net), MySQL, MariaDB, or SQLite, and query them with [Laravel Rust](https://github.com/laravel/rust-framework)'s models and query builder.
 
 - [Installation](#installation)
+- [Databases](#databases)
 - [Migrations](#migrations)
 - [Models](#models)
 - [Queries](#queries)
@@ -21,20 +22,68 @@ This package needs a version of Laravel Rust that isn't released yet, because cu
 ```toml
 # Cargo.toml
 [dependencies]
-laravel-rust = { git = "https://github.com/laravel/rust-framework", branch = "0.x" }
-laravel-rust-postgis = { git = "https://github.com/mathijsmeulendijks/laravel-rust-postgis" }
+laravel-rust = { git = "https://github.com/laravel/rust-framework", branch = "0.x", features = ["database-postgres"] }
+laravel-rust-spatial = { git = "https://github.com/mathijsmeulendijks/laravel-rust-spatial" }
 ```
 
-There's no service provider to register. The package is tested with PostGIS 3.5; functions that need a recent version of PostGIS, GEOS, or SFCGAL say so in their documentation. The optional `geo-types` feature converts to and from the [`geo-types`](https://docs.rs/geo-types) crate, for calculations in Rust.
+For another database, use Laravel's `database-mysql` feature, which also covers MariaDB, or `database-sqlite`. There's no service provider to register. The package is tested with PostGIS 3.5, MySQL 8.4, and MariaDB 11.7; functions that need a recent version of PostGIS, GEOS, or SFCGAL say so in their documentation. The optional `geo-types` feature converts to and from the [`geo-types`](https://docs.rs/geo-types) crate, for calculations in Rust.
+
+## Databases
+
+The package follows the driver of your default connection, so the same migration, model, and query work on each of them:
+
+| | PostGIS | MySQL | MariaDB | SQLite |
+| --- | --- | --- | --- | --- |
+| Points, lines, polygons, their multi kinds, and collections | Yes | Yes | Yes | Yes |
+| Z coordinates, measures, curves, surfaces, and empty geometries | Yes | An error | An error | Yes |
+| Rasters, `geometry[]`, and `box2d` | Yes | An error | An error | An error |
+| Functions in `st` | All 345 | 69 | 56 | None |
+| Spatial indexes | GiST, SP-GiST, and BRIN | Yes, on a column that isn't nullable | Yes, on a column that isn't nullable | An error |
+
+The aim is that a function gives the same answer on every database that has it, or an error. The tests ask PostGIS, MySQL, and MariaDB the same questions and compare the answers. A query with a function that the database lacks returns an error such as "MariaDB has no function for `union`" without running.
+
+These are the differences that remain:
+
+- **Longitudes and latitudes on MySQL**: `distance`, `dwithin`, `length`, `area`, `intersects`, and `line_interpolate_point` treat SRID 4326 as PostGIS treats a `geography`: over the curve of the earth, and in meters. Use a `Geography` and both do the same, up to a few millionths. `contains`, `within`, and the other conditions use a flat plane, as PostGIS does. `envelope`, `centroid`, `convex_hull`, and `simplify` return MySQL's error that it doesn't have them for SRID 4326. Lines of more than 180 degrees, such as a box around the whole world, are an error too.
+- **Longitudes and latitudes on MariaDB**: it only knows flat planes, so `distance`, `dwithin`, `length`, `area`, and `buffer` return an error for SRID 4326, and `intersects` uses straight lines. `distance_on_sphere` and `dwithin_on_sphere` measure in meters between points on every database but SQLite.
+- **Wrong answers from MariaDB**: its distances are only right between points, it takes the end of a closed line for a boundary, and it sometimes loses parts in a union. The package returns an error there. A query that reaches such a row fails with `DOUBLE value is out of range`, followed by the reason.
+- **Two coordinate systems on MariaDB**: it doesn't check a column's SRID. Comparing two different ones is an error, but with a spatial index the query can find no rows instead.
+- **Indexes**: MySQL and MariaDB don't use one for `dwithin`, `dwithin_on_sphere`, and `knn`. On a big table, also filter with `st::bbox_overlaps`.
+- **`Bounds`** has no SRID, which only PostGIS accepts next to a column that has one. Elsewhere, pass `st::set_srid(bounds, 4326)`.
+- **Shapes**: a round corner has a different number of positions on each database, which makes the area of a buffer differ by up to about 1%. MariaDB's `envelope` of a point is a polygon without an area. `touches` and `crosses` can differ for a line that passes over itself.
+- **SQLite** stores and reads geometries. It can't measure or compare them.
+
+With a second connection to another kind of database, use `db::using_connection`, so that the package sees which one a query is for:
+
+```rust
+use laravel::db;
+use laravel::model::model;
+use laravel_rust_spatial::{Point, Polygon, st};
+
+#[model]
+pub struct Region {
+    pub id: i64,
+    pub area: Polygon,
+}
+
+async fn from_archive(here: Point) -> laravel::Result<Vec<Region>> {
+    db::using_connection("archive", async {
+        Region::query().filter(st::contains(Region::area, here)).get().await
+    })
+    .await
+}
+```
+
+A query built outside it, or sent with `.on("archive")`, gets the SQL of the default connection.
 
 ## Migrations
 
-Create the extension, and add columns with `spatial`:
+Create the extension, which does nothing outside PostgreSQL, and add columns with `spatial`:
 
 ```rust
 use laravel::db::Transaction;
-use laravel_rust_postgis::schema::{self, PostgisBlueprint, Spatial};
-use laravel_rust_postgis::{Point, Polygon};
+use laravel_rust_spatial::schema::{self, SpatialBlueprint, Spatial};
+use laravel_rust_spatial::{Point, Polygon};
 
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     schema::create_extension(tx).await?;
@@ -50,7 +99,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
 }
 ```
 
-Use a `geography` for longitudes and latitudes when you measure in meters, and a `geometry` for a flat coordinate system or when you need functions that only take geometries. `.z()` and `.m()` make a column take Z coordinates and measures. `spatial_index` adds a GiST index; `table.spatial_index_using("outline", SpatialIndex::SpGist)` adds an SP-GiST or BRIN one. `schema::create_nd_index(tx, "places", "outline")` adds one that also covers Z coordinates and measures.
+Use a `geography` for longitudes and latitudes when you measure in meters, and a `geometry` for a flat coordinate system or when you need functions that only take geometries. The rest of this section is for PostGIS. `.z()` and `.m()` make a column take Z coordinates and measures. `spatial_index` adds a GiST index; `table.spatial_index_using("outline", SpatialIndex::SpGist)` adds an SP-GiST or BRIN one. `schema::create_nd_index(tx, "places", "outline")` adds one that also covers Z coordinates and measures.
 
 ## Models
 
@@ -58,7 +107,7 @@ A field has the type of its geometry. Wrap it in `Geography` for a `geography` c
 
 ```rust
 use laravel::model::{create, model};
-use laravel_rust_postgis::{Geography, Point, Polygon};
+use laravel_rust_spatial::{Geography, Point, Polygon};
 
 #[model]
 pub struct Place {
@@ -82,12 +131,12 @@ Geometries serialize to GeoJSON, so a response or a page's props can go straight
 
 ## Queries
 
-The [`st`](https://github.com/mathijsmeulendijks/laravel-rust-postgis/tree/main/src/st) module has PostGIS's functions without their `ST_`. They take model columns, `col`, geometries, other functions, and subqueries:
+The [`st`](https://github.com/mathijsmeulendijks/laravel-rust-spatial/tree/main/src/st) module has PostGIS's functions without their `ST_`. They take model columns, `col`, geometries, other functions, and subqueries:
 
 ```rust
 use laravel::db::{self, IntoExpr, col};
 use laravel::model::model;
-use laravel_rust_postgis::{Distance, Geography, Point, st};
+use laravel_rust_spatial::{Distance, Geography, Point, st};
 
 #[model]
 pub struct Place {
@@ -126,7 +175,7 @@ For an argument that a function leaves out, write the SQL with `db::raw!`. It ta
 
 ```rust
 use laravel::db::{self, col};
-use laravel_rust_postgis::{Geography, Point, st};
+use laravel_rust_spatial::{Geography, Point, st};
 
 let outline = col("outline");
 let smooth = db::raw!("st_buffer({outline}, 5, 'quad_segs=16 join=mitre')");
@@ -157,7 +206,7 @@ A geometry from a polygon that crosses itself makes many functions fail. Check w
 Each position may have a Z coordinate and a measure, and each geometry an SRID:
 
 ```rust
-use laravel_rust_postgis::{Coord, GeometryType, LineString, Point, Polygon};
+use laravel_rust_spatial::{Coord, GeometryType, LineString, Point, Polygon};
 
 let point = Point::new(121_900.0, 487_200.0).with_srid(28992);
 let track = LineString::new([Coord::new(0.0, 0.0).with_m(1.0), Coord::new(3.0, 4.0).with_m(2.0)])?;
@@ -166,7 +215,7 @@ let square = Polygon::new([(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0), (0.0,
 assert_eq!(point.srid(), 28992);
 assert_eq!(track.coords()[1].m, Some(2.0));
 assert_eq!(square.bounds().unwrap().max_x, 4.0);
-# Ok::<_, laravel_rust_postgis::PostgisError>(())
+# Ok::<_, laravel_rust_spatial::SpatialError>(())
 ```
 
 A constructor returns an error for a shape that PostGIS refuses, such as a ring that isn't closed, and so do the readers of text and GeoJSON. A geometry from the database or from binary isn't checked, because PostGIS also stores invalid ones.
@@ -174,14 +223,14 @@ A constructor returns an error for a shape that PostGIS refuses, such as a ring 
 ## Formats
 
 ```rust
-use laravel_rust_postgis::{Geometry, GeometryType};
+use laravel_rust_spatial::{Geometry, GeometryType};
 
 let geometry = Geometry::from_wkt("SRID=4326;POINT (4.9 52.37)")?;
 
 assert_eq!(geometry.to_ewkt(), "SRID=4326;POINT (4.9 52.37)");
 assert_eq!(geometry.to_geojson()?["type"], "Point");
 assert_eq!(Geometry::from_ewkb(&geometry.to_ewkb())?, geometry);
-# Ok::<_, laravel_rust_postgis::PostgisError>(())
+# Ok::<_, laravel_rust_spatial::SpatialError>(())
 ```
 
 Reading untrusted input is safe: the sizes in it are checked before memory is reserved, and collections nest at most 32 levels.
@@ -191,7 +240,7 @@ GeoJSON is always in SRID 4326. For another coordinate system, the package write
 ## Distances and areas
 
 ```rust
-use laravel_rust_postgis::{Area, Distance};
+use laravel_rust_spatial::{Area, Distance};
 
 let walk = Distance::miles(1.0) + Distance::meters(200.0);
 
@@ -203,9 +252,11 @@ For another unit's square, use `Area::square(Distance::rods(1.0))`; dividing by 
 
 ## Map tiles
 
+Tiles and rasters need PostGIS.
+
 ```rust
 use laravel::db::{self, col};
-use laravel_rust_postgis::st;
+use laravel_rust_spatial::st;
 
 async fn tile(zoom: i32, x: i32, y: i32) -> laravel::Result<Option<Vec<u8>>> {
     let bounds = st::tile_envelope(zoom, x, y);
@@ -227,7 +278,7 @@ Create the extension with `schema::create_raster_extension(tx)`, the column with
 
 ```rust
 use laravel::db::{self, col};
-use laravel_rust_postgis::{Point, Raster, raster};
+use laravel_rust_spatial::{Point, Raster, raster};
 
 async fn heights(here: Point) -> laravel::Result<Vec<(Raster, Option<f64>)>> {
     db::table("elevations")
@@ -259,21 +310,28 @@ async fn heights(here: Point) -> laravel::Result<Vec<(Raster, Option<f64>)>> {
 | Spatial indexes | GiST, also on every dimension and on rasters | Also SP-GiST and BRIN |
 | Distances and areas with units | Yes | Yes, with the same units |
 | Form fields, map widgets, the admin, and importing files | Yes | No |
-| Databases other than PostgreSQL | Yes | No |
+| MySQL, MariaDB, and SQLite | Yes, SQLite with SpatiaLite | Yes, SQLite only to store and read |
+| Oracle | Yes | No |
 | System libraries in the application | GEOS, PROJ, and GDAL | None |
 
 GeoDjango also calculates in Python through GEOS. Here, calculate in the database, or in Rust with the `geo` crate through the `geo-types` feature.
 
 ## Testing
 
-The tests need a disposable PostGIS server on which they may create databases:
+The tests need disposable servers on which they may create databases:
 
 ```shell
 docker run --rm -d -p 5432:5432 -e POSTGRES_HOST_AUTH_METHOD=trust postgis/postgis:17-3.5
-LARAVEL_TEST_POSTGIS_URL=postgres://postgres@127.0.0.1:5432/postgres cargo test --all-features -- --include-ignored
+docker run --rm -d -p 3306:3306 -e MYSQL_ALLOW_EMPTY_PASSWORD=1 mysql:8.4
+docker run --rm -d -p 3307:3306 -e MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=1 mariadb:11.7
+
+export LARAVEL_TEST_POSTGIS_URL=postgres://postgres@127.0.0.1:5432/postgres
+export LARAVEL_TEST_MYSQL_URL=mysql://root@127.0.0.1:3306/mysql
+export LARAVEL_TEST_MARIADB_URL=mariadb://root@127.0.0.1:3307/mysql
+cargo test --all-features -- --include-ignored
 ```
 
-One of them has PostgreSQL parse every function of this package, and fails when PostGIS has a function that the package lacks.
+One of them has PostgreSQL parse every function of this package, and fails when PostGIS has a function that the package lacks. Another fails when a function for MySQL or MariaDB isn't compared with PostGIS.
 
 ## License
 

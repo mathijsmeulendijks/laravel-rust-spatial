@@ -2,7 +2,7 @@
 //! because PostGIS stores and returns shapes that break these rules.
 
 use super::{Node, Tree};
-use crate::{Coord, GeometryKind, PostgisError};
+use crate::{Coord, GeometryKind, SpatialError};
 
 /// Which coordinates of a ring's first and last positions PostGIS compares.
 #[derive(Clone, Copy)]
@@ -17,8 +17,8 @@ enum Compare {
 const NOT_CLOSED: &str = "a ring must end where it starts";
 const SHORT_RING: &str = "a ring needs at least four positions";
 
-pub(crate) fn check(tree: &Tree<'_>) -> Result<(), PostgisError> {
-    let invalid = |reason| Err(PostgisError::InvalidShape(tree.kind, reason));
+pub(crate) fn check(tree: &Tree<'_>) -> Result<(), SpatialError> {
+    let invalid = |reason| Err(SpatialError::InvalidShape(tree.kind, reason));
     match (&tree.node, tree.kind) {
         (Node::Coords(coords), GeometryKind::LineString) if coords.len() == 1 => {
             invalid("it needs at least two positions")
@@ -57,20 +57,20 @@ pub(crate) fn check(tree: &Tree<'_>) -> Result<(), PostgisError> {
     }
 }
 
-fn check_rings(rings: &[Vec<Coord>], kind: GeometryKind, compare: Compare) -> Result<(), PostgisError> {
+fn check_rings(rings: &[Vec<Coord>], kind: GeometryKind, compare: Compare) -> Result<(), SpatialError> {
     rings.iter().try_for_each(|ring| {
         if ring.len() < 4 {
-            return Err(PostgisError::InvalidShape(kind, SHORT_RING));
+            return Err(SpatialError::InvalidShape(kind, SHORT_RING));
         }
         if !is_closed(ring.first(), ring.last(), compare) {
-            return Err(PostgisError::InvalidShape(kind, NOT_CLOSED));
+            return Err(SpatialError::InvalidShape(kind, NOT_CLOSED));
         }
         Ok(())
     })
 }
 
-fn check_curved_ring(ring: &Tree<'_>) -> Result<(), PostgisError> {
-    let invalid = |reason| Err(PostgisError::InvalidShape(GeometryKind::CurvePolygon, reason));
+fn check_curved_ring(ring: &Tree<'_>) -> Result<(), SpatialError> {
+    let invalid = |reason| Err(SpatialError::InvalidShape(GeometryKind::CurvePolygon, reason));
     let compare = match &ring.node {
         Node::Coords(coords) if ring.kind == GeometryKind::LineString => {
             if coords.len() < 4 {

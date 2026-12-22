@@ -5,6 +5,7 @@ mod bounds;
 mod codec;
 mod column;
 mod coord;
+mod driver;
 mod error;
 #[cfg(feature = "geo-types")]
 mod geo;
@@ -19,7 +20,7 @@ pub mod st;
 pub use array::GeometryArray;
 pub use bounds::Bounds;
 pub use coord::{Coord, Dimensions};
-pub use error::PostgisError;
+pub use error::SpatialError;
 pub use geography::Geography;
 pub use geometry::{
     CircularString, CompoundCurve, Curve, CurvePolygon, CurveSegment, Geometry, GeometryCollection, GeometryKind,
@@ -28,4 +29,4 @@ pub use geometry::{
 };
 pub use measure::{Area, Distance};
 pub use raster::Raster;
-pub use schema::PostgisBlueprint;
+pub use schema::SpatialBlueprint;

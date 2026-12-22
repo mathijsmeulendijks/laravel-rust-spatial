@@ -1,13 +1,13 @@
 [package]
-name = "laravel-rust-postgis"
+name = "laravel-rust-spatial"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
-description = "PostGIS geometry types, columns, indexes, and spatial queries for Laravel Rust"
+description = "Geometry types, columns, indexes, and spatial queries for Laravel Rust on PostGIS, MySQL, MariaDB, and SQLite"
 license = "MIT"
 readme = "README.md"
-repository = "https://github.com/mathijsmeulendijks/laravel-rust-postgis"
-keywords = ["laravel", "postgis", "gis", "geometry", "postgres"]
+repository = "https://github.com/mathijsmeulendijks/laravel-rust-spatial"
+keywords = ["laravel", "postgis", "mysql", "gis", "geometry"]
 categories = ["database", "science::geo"]
 include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE.md"]
 
@@ -18,13 +18,14 @@ geo-types = ["dep:geo-types"]
 
 [dependencies]
 # Custom column types are in the framework since #1420, which has no release yet.
-laravel-rust = { git = "https://github.com/laravel/rust-framework", branch = "0.x", default-features = false, features = ["database", "database-postgres"] }
+laravel-rust = { git = "https://github.com/laravel/rust-framework", branch = "0.x", default-features = false, features = ["database"] }
 geo-types = { version = "0.7", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 
 [dev-dependencies]
+laravel-rust = { git = "https://github.com/laravel/rust-framework", branch = "0.x", default-features = false, features = ["database-postgres", "database-mysql", "database-sqlite"] }
 tokio = { version = "1", features = ["macros", "rt"] }
 
 [lints.rust]
@@ -42,4 +43,4 @@ redundant_clone = "warn"
 return_self_not_must_use = "warn"
 
 [package.metadata.docs.rs]
-all-features = true
+features = ["geo-types", "laravel-rust/database-sqlite"]

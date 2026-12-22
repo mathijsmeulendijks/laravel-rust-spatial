@@ -39,7 +39,7 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
 
       - name: Documentation
-        run: cargo doc --no-deps --all-features
+        run: cargo doc --no-deps --all-features --features laravel-rust/database-sqlite
         env:
           RUSTDOCFLAGS: -D warnings
 
@@ -54,6 +54,20 @@ jobs:
         ports:
           - 5432:5432
         options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 1
+        ports:
+          - 3306:3306
+        options: --health-cmd "mysqladmin ping -h 127.0.0.1" --health-interval 5s --health-timeout 5s --health-retries 20
+      mariadb:
+        image: mariadb:11.7
+        env:
+          MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: 1
+        ports:
+          - 3307:3306
+        options: --health-cmd "healthcheck.sh --connect --innodb_initialized" --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@v7
 
@@ -65,3 +79,5 @@ jobs:
         run: cargo test --no-fail-fast --all-features -- --include-ignored
         env:
           LARAVEL_TEST_POSTGIS_URL: postgres://postgres@127.0.0.1:5432/postgres
+          LARAVEL_TEST_MYSQL_URL: mysql://root@127.0.0.1:3306/mysql
+          LARAVEL_TEST_MARIADB_URL: mariadb://root@127.0.0.1:3307/mysql

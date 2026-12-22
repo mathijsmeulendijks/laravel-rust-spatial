@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::PostgisError;
+use crate::SpatialError;
 
 /// The coordinates that each position of a geometry has.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -65,7 +65,7 @@ impl fmt::Display for Dimensions {
 /// A position. For longitude and latitude, `x` is the longitude and `y` the latitude.
 ///
 /// ```
-/// use laravel_rust_postgis::Coord;
+/// use laravel_rust_spatial::Coord;
 ///
 /// assert_eq!(Coord::from((4.9, 52.37)), Coord::new(4.9, 52.37));
 /// assert_eq!(Coord::from((4.9, 52.37, 2.0)), Coord::new(4.9, 52.37).with_z(2.0));
@@ -154,13 +154,13 @@ impl From<[f64; 3]> for Coord {
 }
 
 /// The one set of dimensions that `all` have, or `Xy` when there are none.
-pub(crate) fn shared_dimensions(all: impl IntoIterator<Item = Dimensions>) -> Result<Dimensions, PostgisError> {
+pub(crate) fn shared_dimensions(all: impl IntoIterator<Item = Dimensions>) -> Result<Dimensions, SpatialError> {
     let mut all = all.into_iter();
     let Some(first) = all.next() else {
         return Ok(Dimensions::Xy);
     };
     match all.find(|other| *other != first) {
-        Some(other) => Err(PostgisError::MixedDimensions(first, other)),
+        Some(other) => Err(SpatialError::MixedDimensions(first, other)),
         None => Ok(first),
     }
 }

@@ -3,7 +3,7 @@ use crate::{Dimensions, GeometryKind};
 /// Why a geometry couldn't be built, read, or written.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
-pub enum PostgisError {
+pub enum SpatialError {
     /// The coordinates of one geometry don't all have the same dimensions.
     #[error("a geometry can't mix {0} and {1} coordinates")]
     MixedDimensions(Dimensions, Dimensions),
@@ -47,13 +47,29 @@ pub enum PostgisError {
     /// The bytes aren't a raster.
     #[error("invalid raster: {0}")]
     InvalidRaster(&'static str),
+    /// The database doesn't have the function.
+    #[error("{database} has no function for `{function}`")]
+    UnsupportedFunction {
+        /// The function of this package.
+        function: &'static str,
+        /// The database.
+        database: &'static str,
+    },
+    /// The database can't store the value.
+    #[error("{database} can't store {what}")]
+    UnsupportedGeometry {
+        /// What it can't store.
+        what: &'static str,
+        /// The database.
+        database: &'static str,
+    },
     /// The column holds something else.
     #[error("a `{0}` column doesn't hold this type")]
     UnexpectedColumn(String),
 }
 
 /// For the conversions that can't fail.
-impl From<std::convert::Infallible> for PostgisError {
+impl From<std::convert::Infallible> for SpatialError {
     fn from(never: std::convert::Infallible) -> Self {
         match never {}
     }

@@ -7,3 +7,4 @@
 * Columns, indexes, and extensions in migrations.
 * PostGIS's functions and operators for the query builder in `st` and `raster`.
 * `Distance` and `Area` with units.
+* MySQL and MariaDB with the functions that they share with PostGIS, and SQLite to store and read.
